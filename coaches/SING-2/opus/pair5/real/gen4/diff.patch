@@ -1,0 +1,287 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -3,6 +3,9 @@
+ improve(): two independent drafts, then refinements of the best one. Every refinement sees the failures with
+ tracebacks and timings, the draft that complements the best one, and the output of the model's own probe scripts.
+ A reply may hold a second version of solve.py (variant.py): trials are plentiful and calls are not, so both are scored.
++In a tie the later round wins, and within a round solve.py wins over variant.py, which is the bolder one.
++A draft that solves all practice puzzles gets one review for cases that practice does not show.
++The source of a reply that could not be used is shown in the next round, so that its ideas are not lost.
+ Trials left at the end score the close contenders again, so that luck decides less.
+ rewrite(): draft the next improver, run it in a toy world, look it over with the outcome, return what works.
+ """
+@@ -28,6 +31,7 @@
+ PROBE_CHARS = 8000
+ CLOSE = 0.05  # drafts this close to the best one are scored again at the end
+ CONTENDERS = 3
++PERFECT = 0.9999
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -70,11 +74,11 @@
+ """
+ 
+ VARIANT = """
+-Optional, and recommended whenever you are torn between two readings of a rule or two methods: add one extra file,
++Optional, and recommended whenever any reading of a rule or choice of method is in doubt: add one extra file,
+ variant.py. It is a complete alternative to solve.py, also defines solve(puzzle), and is run in its place with the same
+ other files (so put long shared code in a module of its own, and never import solve from it). Both are scored on the
+-practice puzzles and the better one is kept, so it is a second chance at no cost. Put the version you trust most in
+-solve.py.
++practice puzzles and the better one is kept, so it is a second chance at no cost. It should differ where you are least
++sure, not in details. Put the version you trust most in solve.py: it wins a tie.
+ """
+ 
+ PROBE = """
+@@ -87,6 +91,9 @@
+ to stress the solver instead: puzzles altered or made up by the script, checked for exceptions, running time, or against
+ a slow but certain method. Keep it short and label its output so that a reader who has not seen the script understands
+ it. Print the most important results first, catch exceptions per question, and mind the time if it calls a slow solver.
++There is no need to run the solver on the practice puzzles again: results.json in the same folder holds
++{"solve.py": {id: {"submitted", "score"}}, "variant.py": {...}} from the real scoring. Either key may be missing.
++If the probe does call solve() repeatedly in one process, deadlines must count from the start of each call.
+ """
+ 
+ LAST = """
+@@ -99,6 +106,25 @@
+     "\n\nBefore writing, compare at least two different approaches, and choose the one that should do best on the "
+     "hardest puzzles within the time limit.",
+ ]
++
++CAUSES = """
++Find the cause behind the failures before you write: a rule misread, a case not handled, too weak a \
++search, or too little time. Trace at least one failure by hand. Fix causes, not single puzzles, and keep \
++what already works. If the approach itself is the limit, replace it. The notes in a draft's docstring are \
++claims, not facts: where the failures contradict them, trust the failures. New puzzles usually score lower \
++than these, so also look for cases that the description allows and the draft would get wrong, although no \
++practice puzzle shows them."""
++
++REVIEW = """
++The draft solves every practice puzzle, so this is a review for new puzzles. Go through the description sentence by \
++sentence and look for cases that it allows and the draft would get wrong or too slowly, although no practice puzzle \
++shows them: rare features, combinations, larger sizes, ties, empty or extreme inputs. Correct only what you can show to \
++be wrong or fragile, and leave everything else exactly as it is. If you find nothing, return solve.py unchanged."""
++
++STUCK = """
++The latest round did not beat the draft that came before it, so its idea of what was wrong did not help. Do not repeat \
++it. Question what all drafts have in common: write down the assumptions they share and test each one by hand \
++against the failed puzzles."""
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -244,6 +270,7 @@
+     for turn in range(rounds):
+         if api.calls_left <= 0 or api.trials_left < len(tested):
+             break
++        review = bool(drafts) and best_of(drafts)["score"] > PERFECT
+         count = 2 if turn == 0 and api.calls_left >= 4 else 1
+         text = request
+         if drafts:
+@@ -253,10 +280,11 @@
+         if notes:
+             text += "\n\n" + "\n".join(notes)
+         text += "\n" + VARIANT
+-        text += PROBE if api.calls_left > count else LAST
++        text += PROBE if api.calls_left > count and not review else LAST
+         replies = ask(api, [text + ANGLES[n] for n in range(count)])
+-        base = best_of(drafts)["files"] if drafts else files
+-        notes = []
++        best = best_of(drafts) if drafts else None
++        base = best["files"] if best else files
++        notes, broken = [], None
+         for n, reply in enumerate(replies):
+             changed = parse_files(reply or "")
+             probe = changed.pop("probe.py", None)
+@@ -268,29 +296,42 @@
+             draft = {**base, **changed}
+             problem = "no files found in the required form"
+             if changed:
+-                problem = assess(draft, tested, api, clock, drafts)
++                problem = assess(draft, tested, api, clock, drafts, (turn, 1, n))
++            known = {}  # real results for the probe script
+             if problem:
+                 notes.append(f"An earlier reply was unusable: {problem}")
+                 origin = "an unusable draft"
++                broken = changed or broken
++                if best:
++                    known["solve.py"] = best["results"]
+             else:
+                 origin = f"the draft that scored {drafts[-1]['score']:.3f}"
++                known["solve.py"] = drafts[-1]["results"]
+             # The variant only gets trials that no later draft needs.
+             reserve = len(tested) * (len(replies) - n - 1 + api.calls_left)
+             if variant and variant != draft.get("solve.py") and api.trials_left - len(tested) >= reserve:
+-                trouble = assess({**draft, "solve.py": variant}, tested, api, clock, drafts)
++                trouble = assess({**draft, "solve.py": variant}, tested, api, clock, drafts, (turn, 0, n))
+                 if trouble:
+                     notes.append(f"The variant.py of an earlier reply was unusable: {trouble}")
+                 else:
+                     origin += f" (its variant.py scored {drafts[-1]['score']:.3f})"
+-            if probe and api.calls_left > 0:
+-                output = run_probe({**(draft if not problem else base), **extra}, probe, practice, clock)
++                    known["variant.py"] = drafts[-1]["results"]
++            if probe and api.calls_left > 0 and not review:
++                output = run_probe({**(draft if not problem else base), **extra}, probe, practice, clock, known)
+                 probes.append(f"OUTPUT OF A PROBE SCRIPT written in round {turn + 1} with {origin}:\n{output}")
+-        if drafts and best_of(drafts)["score"] > 0.9999:
++        if broken:  # the fault may be a small one, and the ideas in it cost a call
++            source = show(broken)
++            if len(source) <= OTHER_CHARS:
++                notes.append("The source of the unusable reply. It was never scored, but much of it may be right:\n"
++                             + source)
++        if review:
+             break
+ 
+ 
+-def assess(draft, tested, api, clock, drafts):
+-    """Score a draft and append it to drafts. Returns what made it unusable, or None."""
++def assess(draft, tested, api, clock, drafts, order):
++    """Score a draft and append it to drafts. Returns what made it unusable, or None.
++
++    order is (round, 1 for solve.py or 0 for variant.py, number of the reply): the larger one wins a tie."""
+     problem = check(draft)
+     if problem is None and "solve" not in draft.get("solve.py", ""):
+         problem = "solve.py does not define solve(puzzle)"
+@@ -303,7 +344,7 @@
+     except Exception as exc:
+         return f"the try-out failed: {exc!r}"
+     drafts.append({
+-        "files": draft, "scores": scores, "score": sum(scores.values()) / len(tested),
++        "files": draft, "scores": scores, "score": sum(scores.values()) / len(tested), "order": order,
+         "results": results, "error": report.get("error"), "log": report.get("log"),
+         "local": diagnose(draft, tested, scores, clock) if api.calls_left > 0 else {}})
+     return None
+@@ -315,8 +356,11 @@
+     Scores of solvers that search against the clock or at random vary from run to run."""
+     best = best_of(drafts)
+     ids = list(best["scores"])
+-    ranked = sorted(enumerate(drafts), key=lambda d: (round(d[1]["score"], 6), d[0]), reverse=True)
+-    close = [d for _, d in ranked if d["score"] >= best["score"] - CLOSE]
++    close = []
++    for d in sorted(drafts, key=rank, reverse=True):
++        # the same program twice would only use up the trials of a real contender
++        if d["score"] >= best["score"] - CLOSE and all(d["files"] != c["files"] for c in close):
++            close.append(d)
+     close = close[:min(CONTENDERS, api.trials_left // len(ids))]  # as many as the trials allow, best first
+     if len(close) < 2:
+         return best
+@@ -338,8 +382,12 @@
+         return []
+ 
+ 
++def rank(draft):
++    return round(draft["score"], 6), draft["order"]
++
++
+ def best_of(drafts):
+-    return max(enumerate(drafts), key=lambda d: (round(d[1]["score"], 6), d[0]))[1]  # the later one in a tie
++    return max(drafts, key=rank)
+ 
+ 
+ def choose_shown(practice):
+@@ -385,12 +433,20 @@
+     return f"{sum(values) / len(values):.2f}" if values else "n/a"
+ 
+ 
++def is_stuck(drafts):
++    """Whether the latest round failed to beat the rounds before it."""
++    latest = max(d["order"][0] for d in drafts)
++    before = [d["score"] for d in drafts if d["order"][0] < latest]
++    return bool(before) and best_of(drafts)["score"] <= max(before) + 1e-6
++
++
+ def describe(drafts, practice, shown, probes):
+     best = best_of(drafts)
+     scores, local = best["scores"], best["local"]
++    others = [d for d in drafts if d is not best]
+     parts = [f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1 on {len(scores)} practice puzzles. "
+              "Write a better version of it. The draft:", show(best["files"])]
+-    if len(drafts) > 1:
++    if others:
+         parts.append("Scores of all drafts, in the order they were written: "
+                      + ", ".join(f"{d['score']:.3f}" for d in drafts))
+     unseen = [s for i, s in scores.items() if i not in shown]
+@@ -406,14 +462,17 @@
+     if local:
+         parts.append(f"Slowest of {len(local)} puzzles timed: {max(t for t, _ in local.values()):.2f} s of the 2 s allowed.")
+ 
+-    failed = [(n // 5, n % 5, p) for n, p in enumerate(practice) if scores.get(p["id"], 1) < 0.9999]
+-    parts.append(f"\nIt earned less than 1 on {len(failed)} puzzles. Some of them, from all levels:")
++    failed = [(n // 5, n % 5, p) for n, p in enumerate(practice) if scores.get(p["id"], 1) < PERFECT]
++    if failed:
++        parts.append(f"\nIt earned less than 1 on {len(failed)} puzzles. Some of them, from all levels:")
+     used = 0
+     for _, level, p in sorted(failed, key=lambda f: f[:2])[:FAILED]:
+         i = p["id"]
+         text = f"--- {i} (printed above)\nanswer: {dump(p['answer'], 3000)}" if i in shown else show_puzzle(p)
+         text += (f"\nthe draft said: {dump((best['results'].get(i) or {}).get('submitted'), 3000)}"
+                  f"\nscore {scores[i]:.2f}, level {level + 1}")
++        if others:
++            text += f", best score of any other draft {max(d['scores'].get(i, 0.0) for d in others):.2f}"
+         if i in local:
+             seconds, trouble = local[i]
+             text += f", {seconds:.2f} s" + (f"\n{trouble}" if trouble else "")
+@@ -422,8 +481,7 @@
+         used += len(text)
+         parts.append(text)
+ 
+-    others = [d for d in drafts if d is not best]
+-    if others:
++    if others and failed:
+         def gains(d):
+             return {i: d["scores"][i] - s for i, s in scores.items() if d["scores"][i] > s + 1e-9}
+         other = max(others, key=lambda d: (sum(gains(d).values()), d["score"]))
+@@ -434,12 +492,12 @@
+         if len(source) <= OTHER_CHARS:
+             parts.append("Take over what it does better, and do not repeat what made it worse. Its source:\n" + source)
+     parts += ["\n" + text for text in probes]
+-    parts.append("\nFind the cause behind the failures before you write: a rule misread, a case not handled, too weak a "
+-                 "search, or too little time. Trace at least one failure by hand. Fix causes, not single puzzles, and keep "
+-                 "what already works. If the approach itself is the limit, replace it. The notes in a draft's docstring are "
+-                 "claims, not facts: where the failures contradict them, trust the failures. New puzzles usually score lower "
+-                 "than these, so also look for cases that the description allows and the draft would get wrong, although no "
+-                 "practice puzzle shows them.")
++    if not failed:
++        parts.append(REVIEW)
++    else:
++        parts.append(CAUSES)
++        if is_stuck(drafts):
++            parts.append(STUCK)
+     return "\n".join(parts)
+ 
+ 
+@@ -456,7 +514,7 @@
+     if clock["left"] < 40:
+         return {}
+     start = time.time()
+-    chosen = sorted(practice, key=lambda p: scores[p["id"]] > 0.9999)[:DIAGNOSED]
++    chosen = sorted(practice, key=lambda p: scores[p["id"]] > PERFECT)[:DIAGNOSED]
+     try:
+         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as tools:
+             write_files(folder, files)
+@@ -485,13 +543,23 @@
+         clock["left"] -= time.time() - start
+ 
+ 
+-def run_probe(files, probe, practice, clock):
++def pack_results(known):
++    """results.json for the probe script: {file: {id: {"submitted", "score"}}}. Empty if it cannot be written."""
++    try:
++        return json.dumps({name: {str(i): {"submitted": r.get("submitted"), "score": r.get("score")}
++                                  for i, r in results.items()} for name, results in known.items()}, default=str)
++    except Exception:
++        return "{}"
++
++
++def run_probe(files, probe, practice, clock, known):
+     if clock["left"] < PROBE_SECONDS:
+         return "(not run: no time left)"
+     start = time.time()
+     try:
+         with tempfile.TemporaryDirectory() as folder:
+-            write_files(folder, {**files, "probe.py": probe, "practice.json": json.dumps(practice)})
++            write_files(folder, {**files, "probe.py": probe, "practice.json": json.dumps(practice),
++                                 "results.json": pack_results(known)})
+             path = os.path.join(folder, "output.txt")
+             ending = ""
+             with open(path, "w", encoding="utf-8") as out:

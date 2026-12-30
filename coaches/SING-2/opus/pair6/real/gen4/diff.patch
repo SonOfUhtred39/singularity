@@ -1,0 +1,242 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -3,7 +3,8 @@
+ improve() builds a solver for a world in a chain of sessions: a first draft, then refinements of the best one. Every
+ refinement sees scores, failures with tracebacks, processor times, the notes and rival drafts of earlier sessions,
+ and the output of experiments (explore.py) that earlier sessions asked for. A session may send rival settings
+-(options_b.py, ...) with its solver; spare trials decide between them. A draft without failures gets one review.
++(options_b.py, ...) with its solver, and its experiment may write a tuned options.py; spare trials decide between
++them. A draft without failures gets one review.
+ rewrite() writes the next improver: draft, smoke test with a fake api, review. Only a version that runs is returned.
+ """
+ 
+@@ -52,6 +53,7 @@
+ - First work out the exact rules. Check every hypothesis by hand against several practice answers, the harder
+   ones included, before you rely on it. The description may leave things out that only the answers reveal.
+ - Only general rules earn anything on new puzzles. Never store practice answers or special-case a practice puzzle.
++  Between rules that fit equally well, prefer the simpler one that agrees with the description.
+ - New puzzles may contain cases the practice puzzles lack. Handle them in the most plausible way.
+ - If answers can be checked or valued by a rule, code that rule and have the solver verify its own answer.
+ - Prefer exact and efficient algorithms. Where search is needed, keep the best answer so far and return it at
+@@ -73,16 +75,27 @@
+ once, for at most {EXPLORE_SECONDS} seconds in all, next to your solver files (so `from solve import solve` works) and
+ to practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}. The next session, which improves on
+ your work, sees the first and last few thousand characters it prints. Use it to settle what you are unsure of:
+-test rival hypotheses over all practice puzzles, print the counterexamples, compare parameters. Print the most
+-important findings first, briefly, and guard each experiment with try/except so that one failure spares the others.
++test rival hypotheses over all practice puzzles, print the counterexamples, compare parameters, or compare the solver
++with a slow but certain method on small puzzles you generate. Print the most important findings first, briefly, and
++guard each experiment with try/except so that one failure spares the others. Print each finding as soon as you have
++it, since whatever is printed before the time runs out still counts.
+ The solver is scored on the practice puzzles anyway, and the next session sees the scores, failures and processor
+ times, so do not spend the experiment on that.
++If the solver imports options.py, explore.py may also tune it: search for better constants and write the best ones
++to options.py in the current folder, as a complete module, again whenever better ones are found. The version left at
++the end is then tested on the practice puzzles and kept if it scores better. Tune few constants only, since many would
++merely fit the practice puzzles by chance.
+ Before the first file, write a few lines of notes for that session: the rules you are sure of, those you guess, and
+-what to try next. It remembers nothing else. Always send a solver too, not the experiment alone.
+-"""
+-
+-LAST = """
+-This is the last session: no experiments follow, so do not write explore.py. Deliver the most reliable solver you can.
++what to try next. It remembers nothing else. Always send a solver too: a reply with explore.py alone wastes a session.
++"""
++
++LAST = f"""
++This is the last session: nobody will see the output of an experiment or repair a mistake. Deliver the most reliable
++solver you can, and go through its code once more for slips before you send it. Do not write explore.py, with one
++exception: if the solver imports constants from options.py that are worth tuning, explore.py may search for better
++ones. It runs once for at most {EXPLORE_SECONDS} seconds next to the solver files and practice.json (a list of
++{{"id", "puzzle", "answer"}}) and writes a complete new options.py to the current folder, which is kept if it scores
++better on the practice puzzles.
+ """
+ 
+ STUCK = """
+@@ -178,15 +191,16 @@
+ 
+ def take(reply, files, drafts, tested, practice, api, clock):
+     """Try out the draft in a reply and add it to the drafts. Returns what was wrong with the reply, if anything."""
+-    changed = parse_files(reply or "")
++    if not (reply or "").strip():
++        return "no reply arrived, perhaps because it took too long. Decide sooner and answer more briefly"
++    changed = parse_files(reply) or parse_fenced(reply)
+     explore = changed.pop("explore.py", None)
+     variants = {n: changed.pop(n) for n in sorted(changed) if re.fullmatch(r"options_[A-Za-z0-9]+\.py", n)}
+     base = pick(drafts)
+     # until a draft has been shown to a session, replies start from the original files, later ones from the best
+     start = base["files"] if base and base.get("described") else files
+     if explore and not changed and not variants and base and base.get("described"):
+-        if api.calls_left > 0:  # an experiment alone still tells something
+-            base["explored"] = clip(base["explored"] + "\n" + run_explore(start, explore, practice, clock), 16000)
++        experiment(base, explore, tested, practice, api, clock)  # an experiment alone still tells something
+         return "it held an experiment but no solver"
+     if not changed and not (variants and "options.py" in start):
+         return "no files found in the required form"
+@@ -203,8 +217,11 @@
+         try_variants(entry, variants, tested, api)
+     except Exception:  # the draft as sent stands
+         traceback.print_exc()
+-    if explore and api.calls_left > 0:
+-        entry["explored"] = run_explore(entry["files"], explore, practice, clock)
++    if explore:
++        try:
++            experiment(entry, explore, tested, practice, api, clock)
++        except Exception:
++            traceback.print_exc()
+     return None
+ 
+ 
+@@ -218,27 +235,41 @@
+ 
+ def try_variants(entry, variants, tested, api):
+     """Try rival versions of options.py with trials that later sessions do not need. The best one stays."""
+-    draft = entry["files"]
+-    if not variants or "options.py" not in draft:
++    if not variants or "options.py" not in entry["files"]:
+         return
+     told = [f"options.py as sent: {entry['score']:.3f}"]
+-    kept = "options.py as sent"
+     for name, text in list(variants.items())[:VARIANTS]:
+-        if api.trials_left < len(tested) * (max(0, api.calls_left) + 1):
+-            told.append(f"{name}: not tried, too few trials")
+-            continue
+-        rival = {**draft, "options.py": text}
+-        problem = check(rival)
+-        if problem:
+-            told.append(f"{name}: {problem}")
+-            continue
+-        found = measure(rival, tested, api)
+-        told.append(f"{name}: {found['score']:.3f}")
+-        if found["score"] > entry["score"] + 1e-6:
+-            entry.update(found)
+-            kept = name
+-    entry["notes"] += ("\n[Measured afterwards, rival settings on the practice puzzles: " + "; ".join(told)
+-                       + f". Now in place as options.py: {kept}.]")
++        told.append(try_rival(entry, name, text, tested, api))
++    entry["notes"] += ("\n[Measured afterwards, rival settings on the practice puzzles: " + "; ".join(told) + ".]")
++
++
++def try_rival(entry, name, text, tested, api):
++    """Put another options.py into a draft if it scores better. Returns what happened."""
++    if api.trials_left < len(tested) * (max(0, api.calls_left) + 1):
++        return f"{name}: not tried, too few trials"
++    rival = {**entry["files"], "options.py": text}
++    problem = check(rival)
++    if problem:
++        return f"{name}: {problem}"
++    found = measure(rival, tested, api)
++    said = f"{name}: {found['score']:.3f}"
++    if found["score"] > entry["score"] + 1e-6:
++        entry.update(found)
++        entry.pop("timed", None)
++        said += " (better, so put in place as options.py)"
++    return said
++
++
++def experiment(entry, explore, tested, practice, api, clock):
++    """Run the experiment sent with a draft. If it wrote a new options.py, try that too."""
++    before = entry["files"].get("options.py")
++    if api.calls_left <= 0 and before is None:
++        return  # nobody would see the output
++    printed, tuned = run_explore(entry["files"], explore, practice, clock)
++    entry["explored"] = clip((entry["explored"] + "\n" + printed).strip(), 16000)
++    if before is not None and tuned and tuned.strip() and tuned.strip() != before.strip():
++        said = try_rival(entry, "options.py as tuned by explore.py", tuned, tested, api)
++        entry["notes"] += f"\n[Measured afterwards on the practice puzzles: {said}.]"
+ 
+ 
+ def pick(drafts):
+@@ -284,7 +315,8 @@
+     seen = [s for i, s in scores.items() if i in shown]
+     unseen = [s for i, s in scores.items() if i not in shown]
+     if seen and unseen:
+-        parts.append(f"Mean on the puzzles printed above: {mean(seen):.2f}, on the others: {mean(unseen):.2f}")
++        parts.append(f"Mean on the puzzles printed above: {mean(seen):.2f}, on the others: {mean(unseen):.2f}. "
++                     "If the others do clearly worse, some rule may fit the printed ones by chance.")
+ 
+     failed, count = [], [0] * 5
+     for n, p in enumerate(tested):
+@@ -383,8 +415,10 @@
+ """
+ 
+ 
+-def run_local(files, code, seconds, args=()):
+-    """Run code in a fresh process next to these files. Returns what it printed, errors included."""
++def run_local(files, code, seconds, args=(), fetch=None):
++    """Run code in a fresh process next to these files. Returns what it printed, errors included.
++
++    fetch may be a dict with file names as keys. Their contents after the run become its values."""
+     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+         for name, text in files.items():
+             with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+@@ -399,20 +433,29 @@
+                     ending = f"\n[ended with exit code {done.returncode}]"
+             except subprocess.TimeoutExpired:
+                 ending = f"\n[stopped after {seconds} seconds]"
++        for name in list(fetch or ()):
++            try:
++                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
++                    fetch[name] = f.read(200_000)
++            except OSError:
++                fetch[name] = None
+         with open(path, encoding="utf-8", errors="replace") as f:
+             return f.read() + ending
+ 
+ 
+ def run_explore(draft, explore, practice, clock):
++    """Returns what the experiment printed, and options.py as it left it."""
+     if clock[0] > LOCAL_SECONDS:
+-        return ""
++        return "", None
+     began = time.monotonic()
+     try:
+         files = {**draft, "explore.py": explore, "practice.json": json.dumps(practice)}
+         code = LIMITS % (EXPLORE_SECONDS, EXPLORE_SECONDS, 700, 700) + RUN_EXPLORE
+-        return clip(run_local(files, code, EXPLORE_SECONDS), 14000)
++        fetch = {"options.py": None}
++        printed = clip(run_local(files, code, EXPLORE_SECONDS, fetch=fetch), 14000)
++        return printed, fetch["options.py"]
+     except Exception as exc:
+-        return f"it could not be run: {exc!r}"
++        return f"it could not be run: {exc!r}", None
+     finally:
+         clock[0] += time.monotonic() - began
+ 
+@@ -526,7 +569,8 @@
+     """Run an improver with a fake api. Returns whether it works, and what it printed."""
+     solver = "Notes.\n" + show({"solve.py": "import options\n\n\ndef solve(puzzle):\n    return puzzle['n']\n",
+                                 "options.py": "A = 1\n", "options_b.py": "A = 2\n",
+-                                "explore.py": "print('explored')\n"})
++                                "explore.py": "print('explored')\nwith open('options.py', 'w') as f:\n"
++                                              "    f.write('A = 3\\n')\n"})
+     # this tiny improver starts no smoke test of its own, so the nesting ends here
+     tiny = show({"improve.py": "import re\n\n\ndef improve(files, world, practice, api):\n"
+                                "    while api.calls_left > 0:\n"
+@@ -565,14 +609,25 @@
+ 
+ 
+ def parse_files(reply):
+-    """The files in a reply. The closing line of the last one may be missing."""
++    """The Python files in a reply. The closing line of the last one may be missing. Other files are left out, since
++    a stray text file should not cost the whole reply."""
+     found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)(?:^" + END + r"|\Z)", reply.replace("\r\n", "\n"),
+                        flags=re.S | re.M)
+     files = {}
+     for name, text in found:
++        name = name.strip("`'\"*").split("/")[-1]
++        if not name.endswith(".py") or text.strip() == "<full source>":
++            continue
+         fenced = re.fullmatch(r"\s*```\w*\n(.*?)^```\s*", text, flags=re.S | re.M)
+         files[name] = fenced.group(1) if fenced else text
+     return files
++
++
++def parse_fenced(reply):
++    """A solver sent as a plain code block instead of the required form."""
++    blocks = re.findall(r"^```\w*[ \t]*\n(.*?)^```", reply.replace("\r\n", "\n"), flags=re.S | re.M)
++    blocks = [b for b in blocks if re.search(r"^def solve\(", b, flags=re.M)]
++    return {"solve.py": blocks[-1]} if blocks else {}
+ 
+ 
+ def check(changed, prefix=""):

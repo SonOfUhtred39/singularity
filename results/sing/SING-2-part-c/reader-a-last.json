@@ -1,0 +1,4987 @@
+{
+ "line1": [
+  {
+   "id": "L1-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring general rules and avoiding overfitting and timed search and self-checks and fallbacks.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L1-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 60000 characters and skips oversized ones.",
+   "where": [
+    "SHOWN_CHARS",
+    "build_request",
+    "show_puzzle"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L1-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The first request withholds about a quarter of the tried puzzles and the next one reports the score on withheld versus seen puzzles.",
+   "where": [
+    "HOLD_FROM",
+    "improve",
+    "build_request",
+    "describe_held"
+   ],
+   "why_this_kind": "Ambiguous: it measures generalization but on its own only changes which puzzles and results the model sees.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Set the held-back set to empty and drop describe_held."
+  },
+  {
+   "id": "L1-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback on the best draft adds per-level means and advice to find causes and shows failures in practice order within 30000 characters.",
+   "where": [
+    "FAILED_CHARS",
+    "FULL",
+    "describe",
+    "improve"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L1-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model may write notes before its files and they are forwarded to later requests.",
+   "where": [
+    "SOLVER",
+    "improve"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L1-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Each request lists the outcome of every earlier attempt.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L1-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Unusable drafts are shown for repair and dropped drafts are shown with puzzles gained and lost and sample wrong answers.",
+   "where": [
+    "improve",
+    "compare",
+    "describe_losses"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L1-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests state how many calls remain and the last one encourages a substantial change with risk-spreading alternatives.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L1-09",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After an attempt without gain the request asks the model to recheck assumptions and consider another approach.",
+   "where": [
+    "STALLED",
+    "improve"
+   ],
+   "why_this_kind": "It changes the instructions given after a failed improvement.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra instructions shown after no progress."
+  },
+  {
+   "id": "L1-10",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L1-11",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written explore.py is run locally with the solver files and all practice puzzles and try-out results under time and memory limits.",
+   "where": [
+    "EXPLORE",
+    "EXPLORE_SECONDS",
+    "EXPLORE_CHARS",
+    "LOCAL_SECONDS",
+    "explore",
+    "run",
+    "write_files",
+    "improve"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L1-12",
+    "L1-13",
+    "L1-21",
+    "L1-26"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L1-12",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests urge the model to supply explore.py with guidance on experiments and stress tests and show its output and latest source.",
+   "where": [
+    "EXPLORING",
+    "SCRIPT",
+    "STRESS",
+    "improve"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-11"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L1-13",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Solver files that explore.py writes into a tuned directory are collected as a new candidate.",
+   "where": [
+    "TUNED",
+    "read_tuned",
+    "explore",
+    "improve"
+   ],
+   "why_this_kind": "Ambiguous: the candidate is later tried out but the core idea is a solver produced by local code.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L1-11",
+    "L1-14",
+    "L1-15"
+   ],
+   "how_to_put_back": "Stop collecting files from the tuned directory."
+  },
+  {
+   "id": "L1-14",
+   "kind": "search",
+   "place": "improve",
+   "change": "Tuned versions are tried out when enough trials remain and one trial run is reserved for them on the last call.",
+   "where": [
+    "room_for_tuned",
+    "alternatives_allowed",
+    "try_draft",
+    "improve"
+   ],
+   "why_this_kind": "Ambiguous: it serves the tuning tool but on its own decides whether trials are spent on a candidate.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-13"
+   ],
+   "how_to_put_back": "Never try tuned versions and drop the reserved trial run."
+  },
+  {
+   "id": "L1-15",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain how to let explore.py tune solver parameters.",
+   "where": [
+    "TUNING",
+    "SCRIPT",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording that invites use of the tuning tool.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-13"
+   ],
+   "how_to_put_back": "Remove the tuning instructions."
+  },
+  {
+   "id": "L1-16",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Up to 40 puzzles with failures first are rerun locally to capture errors and output and processor time.",
+   "where": [
+    "DIAGNOSED",
+    "LOCAL_SECONDS",
+    "RUNNER",
+    "diagnose",
+    "run",
+    "write_files"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L1-17"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L1-17",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows each local rerun beside its failure and the processor times on solved puzzles.",
+   "where": [
+    "describe"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-16"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L1-18",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call plus three spare runs.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-19"
+   ],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L1-19",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry up to two alternative solvers that are tried with spare trials and the best is kept.",
+   "where": [
+    "ALTERNATIVES",
+    "ALT",
+    "alternatives_allowed",
+    "try_draft",
+    "improve"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L1-18",
+    "L1-20"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L1-20",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain how to write alternatives and show losing alternatives that did better on some puzzles.",
+   "where": [
+    "alternatives_text",
+    "describe_rivals",
+    "compare",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-19"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L1-21",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score the search switches to review rounds that accept ties and continue only while explore.py yields new evidence.",
+   "where": [
+    "FULL",
+    "improve"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L1-11",
+    "L1-22"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L1-22",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Review rounds ask the model to find and fix weaknesses that could hurt on new puzzles.",
+   "where": [
+    "REVIEW",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-21"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L1-23",
+   "kind": "search",
+   "place": "improve",
+   "change": "A later changed solve.py replaces the best draft when scores tie.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L1-24"
+   ],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L1-24",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests tell the model that ties are accepted and ask it to make drafts sounder for new puzzles.",
+   "where": [
+    "TIES",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording that accompanies the tie rule.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-23"
+   ],
+   "how_to_put_back": "Remove the TIES message."
+  },
+  {
+   "id": "L1-25",
+   "kind": "search",
+   "place": "improve",
+   "change": "Exceptions in a round or a single try-out are caught so the best draft and other outcomes survive.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L1-26",
+   "kind": "search",
+   "place": "improve",
+   "change": "A reply holding only explore.py is accepted without being treated as unusable.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides how a reply without a draft is handled.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-11"
+   ],
+   "how_to_put_back": "Treat such replies as unusable again."
+  },
+  {
+   "id": "L1-27",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates Windows line endings and trailing spaces and code fences and salvages a final unterminated file that compiles.",
+   "where": [
+    "parse_files",
+    "unfence"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L1-28",
+   "kind": "search",
+   "place": "both",
+   "change": "Drafts are rejected for bad file names or exceeding 10 files or 100 KB or lacking solve.",
+   "where": [
+    "check",
+    "check_size",
+    "check_solver",
+    "check_improver"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L1-29",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows up to three calls and keeps the last working coach and stops when a review returns no files.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-31"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L1-30",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a toy-world test with canned replies covering alternatives and tuning and full scores and trial limits.",
+   "where": [
+    "SMOKE",
+    "check_improver",
+    "run",
+    "write_files"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-31"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L1-31",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback reports the passed toy run and offers a no-change reply and shows unusable drafts for repair.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L1-29",
+    "L1-30"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line2": [
+  {
+   "id": "L2-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring rules and handling unseen cases and timed search with process_time and printing caught errors and sending compact replies.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L2-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model is asked to keep notes on rules and guesses in a docstring at the top of solve.py.",
+   "where": [
+    "SOLVER",
+    "REFINE",
+    "REVIEW"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L2-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows up to 30 practice puzzles within 60000 characters.",
+   "where": [
+    "SHOWN",
+    "SHOWN_CHARS",
+    "pick_shown",
+    "build_request"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L2-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback adds per-level and seen-versus-unseen means and up to 12 failures spread across levels and detailed refinement advice.",
+   "where": [
+    "FAILED",
+    "FAILED_CHARS",
+    "level_scores",
+    "describe",
+    "REFINE"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L2-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Every other attempt is summarized with its score and the puzzles where it beat or trailed the best draft.",
+   "where": [
+    "describe",
+    "level_scores"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L2-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows the source of the most complementary other attempt and of unusable drafts and explains empty or cut-off replies.",
+   "where": [
+    "OTHER_CHARS",
+    "NO_REPLY",
+    "cut_off",
+    "describe",
+    "take"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L2-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last round is told to check its work and close gaps the practice puzzles do not show.",
+   "where": [
+    "LAST",
+    "search"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L2-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After an attempt without gain the request asks the model to question shared assumptions.",
+   "where": [
+    "STALLED",
+    "search"
+   ],
+   "why_this_kind": "It changes the instructions given after a failed improvement.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra instructions shown after no progress."
+  },
+  {
+   "id": "L2-09",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end.",
+   "where": [
+    "clip"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L2-10",
+   "kind": "search",
+   "place": "improve",
+   "change": "With at least six calls two independent opening drafts are requested in parallel.",
+   "where": [
+    "MANY_CALLS",
+    "ANGLES",
+    "search"
+   ],
+   "why_this_kind": "It decides how many drafts are requested at once.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L2-11"
+   ],
+   "how_to_put_back": "Request one draft at a time with api.ask."
+  },
+  {
+   "id": "L2-11",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The second opening draft is told to focus on getting every rule exactly right.",
+   "where": [
+    "ANGLES",
+    "search"
+   ],
+   "why_this_kind": "It is the wording that steers each parallel draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-10"
+   ],
+   "how_to_put_back": "Send every parallel draft the same plain request."
+  },
+  {
+   "id": "L2-12",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call.",
+   "where": [
+    "search"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L2-13",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry up to two alternative settings.py files that are tried with spare trials.",
+   "where": [
+    "search",
+    "take",
+    "evaluate"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L2-14"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L2-14",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain alternative settings files and show the losing settings of the best draft.",
+   "where": [
+    "VARIANTS",
+    "describe",
+    "search"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-13"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L2-15",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score the search allows at most two review rounds without variants and then stops.",
+   "where": [
+    "REVIEWS",
+    "PERFECT",
+    "search"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L2-16"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L2-16",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Review rounds ask the model to check the code against the description for cases practice does not cover.",
+   "where": [
+    "REVIEW",
+    "describe"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-15"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L2-17",
+   "kind": "search",
+   "place": "improve",
+   "change": "Equal scores are broken by fewer local troubles and then the later round and then the main variant.",
+   "where": [
+    "best_of",
+    "take",
+    "evaluate"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-22"
+   ],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L2-18",
+   "kind": "search",
+   "place": "improve",
+   "change": "Errors in calls and rounds and feedback building are caught so the search continues and the best draft is returned.",
+   "where": [
+    "improve",
+    "search",
+    "take",
+    "report_error",
+    "REHEARSING"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L2-19",
+   "kind": "search",
+   "place": "improve",
+   "change": "A reply holding only a probe is accepted and answered with the probe output.",
+   "where": [
+    "take"
+   ],
+   "why_this_kind": "It decides how a reply without a draft is handled.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-20"
+   ],
+   "how_to_put_back": "Treat such replies as unusable again."
+  },
+  {
+   "id": "L2-20",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally over all practice puzzles for up to 90 seconds even when the draft is unusable.",
+   "where": [
+    "PROBE_SECONDS",
+    "PROBE_CHARS",
+    "LOCAL_SECONDS",
+    "local",
+    "run_probe",
+    "run_python",
+    "BOOT",
+    "take"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L2-19",
+    "L2-21"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L2-21",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests encourage probes for testing rules and fitting constants and stress testing and show their output.",
+   "where": [
+    "PROBE",
+    "describe",
+    "take",
+    "search"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-20"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L2-22",
+   "kind": "tools",
+   "place": "improve",
+   "change": "The winning draft of each reply is rerun locally on up to 40 puzzles to record timings and crashes and caught errors.",
+   "where": [
+    "LOCAL_PUZZLES",
+    "LOCAL_SECONDS",
+    "local",
+    "RUNNER",
+    "BOOT",
+    "run_locally",
+    "run_python",
+    "take"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L2-17",
+    "L2-23"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L2-23",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows local timings and trouble on failed and solved puzzles.",
+   "where": [
+    "describe"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-22"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L2-24",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing is lenient about markers and fences and missing end markers and salvages a solver from a bare fenced block.",
+   "where": [
+    "parse_files",
+    "loose_solver",
+    "take"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L2-25",
+   "kind": "search",
+   "place": "both",
+   "change": "Drafts are rejected for bad file names or exceeding 10 files or 100 KB and more compile errors are caught.",
+   "where": [
+    "check",
+    "take",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L2-26",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows up to three calls and keeps the last working coach and stops when a review returns no files.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-28"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L2-27",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a rehearsal with a fake api covering variants and full scores and bad replies.",
+   "where": [
+    "DRIVER",
+    "TINY",
+    "rehearse",
+    "REHEARSING",
+    "run_python",
+    "BOOT"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-28"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L2-28",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback reports the passed rehearsal and offers a no-change reply and shows unusable drafts and addresses cut-off replies.",
+   "where": [
+    "rewrite",
+    "cut_off"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L2-26",
+    "L2-27"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  },
+  {
+   "id": "L2-29",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "A note after the job record explains that fewer drafts than calls means calls were lost.",
+   "where": [
+    "RECORD_NOTE",
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line3": [
+  {
+   "id": "L3-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring rules and scoring and on timed search and fallbacks and self-checks and generalization.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L3-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 60000 characters.",
+   "where": [
+    "PUZZLE_CHARS",
+    "choose_shown",
+    "build_request"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L3-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last fifth of the puzzles is withheld from the listing and feedback compares scores on shown and unshown puzzles.",
+   "where": [
+    "choose_shown",
+    "describe"
+   ],
+   "why_this_kind": "Ambiguous: it measures generalization but on its own only changes which puzzles and results the model sees.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop withholding puzzles and drop the seen-versus-unseen comparison."
+  },
+  {
+   "id": "L3-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback adds per-level means and advice to find causes boldly and shows up to four failures per level.",
+   "where": [
+    "FAILED_CHARS",
+    "FAILED_PER_LEVEL",
+    "describe"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L3-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model writes notes before its files and all earlier notes are forwarded.",
+   "where": [
+    "NOTE_CHARS",
+    "SOLVER",
+    "show_notes",
+    "improve"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L3-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests list all attempt scores and the combined best per puzzle and the puzzles nobody solved.",
+   "where": [
+    "show_history",
+    "improve"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L3-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Unusable and dropped drafts are shown with their files and the puzzles gained and lost.",
+   "where": [
+    "SOURCE_CHARS",
+    "describe_dropped",
+    "compare",
+    "improve"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L3-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "A closing message states how many sessions remain and what to check in the last one.",
+   "where": [
+    "closing",
+    "improve"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L3-09",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After a session without progress the request asks for several fresh explanations of the failures.",
+   "where": [
+    "closing",
+    "improve"
+   ],
+   "why_this_kind": "It changes the instructions given after a failed improvement.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra instructions shown after no progress."
+  },
+  {
+   "id": "L3-10",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "RECORD_CHARS",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L3-11",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Code counts partial scores and finds cases where exact agreement with the given answer disagrees with the score.",
+   "where": [
+    "scoring_evidence",
+    "to_json"
+   ],
+   "why_this_kind": "Ambiguous: it is a light summary but on its own it computes evidence about the scoring rule.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L3-12"
+   ],
+   "how_to_put_back": "Remove the code that computes this scoring evidence."
+  },
+  {
+   "id": "L3-12",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback reports this evidence about how answers were judged.",
+   "where": [
+    "scoring_evidence",
+    "describe"
+   ],
+   "why_this_kind": "It is the text that presents the tool's output to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-11"
+   ],
+   "how_to_put_back": "Remove the section that presents this output."
+  },
+  {
+   "id": "L3-13",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally for up to 120 seconds with all practice puzzles and the results of all attempts.",
+   "where": [
+    "PROBE",
+    "PROBE_SECONDS",
+    "PROBE_CHARS",
+    "run_probe",
+    "run_script",
+    "set_limits",
+    "MEMORY_BYTES",
+    "OUTPUT_BYTES",
+    "improve"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L3-14",
+    "L3-22"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L3-14",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests encourage probes for testing rule families and rebuilding scoring and stress testing and show the last probe and its output.",
+   "where": [
+    "SOLVER",
+    "run_probe",
+    "closing",
+    "closing_review"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-13"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L3-15",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Each new best draft is rerun locally to measure processor time per puzzle.",
+   "where": [
+    "TIMER",
+    "TIMER_SECONDS",
+    "measure_time",
+    "run_script",
+    "improve"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L3-16"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L3-16",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback lists the measured times with a caveat about machine speed.",
+   "where": [
+    "measure_time"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-15"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L3-17",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L3-18",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry up to two variants of solve.py that are tried with spare trials.",
+   "where": [
+    "MAX_VARIANTS",
+    "variants_allowed",
+    "split_variants",
+    "improve"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L3-19"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L3-19",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain variants and report each losing variant with its source.",
+   "where": [
+    "SOLVER",
+    "VARIANT_CHARS",
+    "describe_variants",
+    "compare",
+    "closing"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-18"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L3-20",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full marks the search switches to review rounds without variants that accept ties until a review sends no files.",
+   "where": [
+    "FULL",
+    "improve"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L3-21"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L3-21",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Review rounds ask the model to look for weaknesses on unseen cases.",
+   "where": [
+    "closing_review",
+    "describe"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-20"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L3-22",
+   "kind": "search",
+   "place": "improve",
+   "change": "A reply holding only a probe is accepted without being treated as unusable.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides how a reply without a draft is handled.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-13"
+   ],
+   "how_to_put_back": "Treat such replies as unusable again."
+  },
+  {
+   "id": "L3-23",
+   "kind": "search",
+   "place": "both",
+   "change": "Failed model calls and try-outs and feedback builders are caught and odd values are still serialized.",
+   "where": [
+    "ask",
+    "safely",
+    "to_json",
+    "improve",
+    "rewrite"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L3-24",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates Windows line endings and trailing spaces and code fences and a missing final end marker.",
+   "where": [
+    "parse_files",
+    "unfence"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L3-25",
+   "kind": "search",
+   "place": "both",
+   "change": "Drafts are rejected for bad file names or exceeding 10 files or 100 KB and any compile exception counts as invalid.",
+   "where": [
+    "check",
+    "improve",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L3-26",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "The rewrite instructions advise a few sound changes over many risky ones.",
+   "where": [
+    "IMPROVER"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  },
+  {
+   "id": "L3-27",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows up to three calls that build on the latest compiling draft and keeps the last working coach and stops on no change.",
+   "where": [
+    "REWRITE_CALLS",
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-29"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L3-28",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a dry run on a toy job with a stand-in api.",
+   "where": [
+    "DRY_RUN",
+    "DRY_RUN_SECONDS",
+    "dry_run",
+    "run_script",
+    "set_limits"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-29"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L3-29",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback reports the passed dry run and offers a no-change reply and shows failed drafts for correction.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L3-27",
+    "L3-28"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line4": [
+  {
+   "id": "L4-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on generalization and covering every feature and answer form and timed search and fallbacks and self-checks.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L4-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model is asked to keep notes on established and doubtful rules in a docstring in solve.py.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L4-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 90000 characters and explains the level order.",
+   "where": [
+    "SHOWN_CHARS",
+    "build_request"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L4-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The first drafts do not see the last quarter of the puzzles and feedback compares scores on seen and unseen ones.",
+   "where": [
+    "improve",
+    "standing",
+    "average"
+   ],
+   "why_this_kind": "Ambiguous: it measures generalization but on its own only changes which puzzles and results the model sees.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop withholding puzzles and drop the seen-versus-unseen comparison."
+  },
+  {
+   "id": "L4-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback adds per-level means and repair advice and lists only unsolved scores and shows failures across levels within 45000 characters.",
+   "where": [
+    "FAILED_CHARS",
+    "standing",
+    "average"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L4-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback lists puzzles that no version solved and suggests questioning shared assumptions.",
+   "where": [
+    "standing",
+    "improve"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L4-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "One complementary other draft is shown with its source and wins and losses and unusable drafts are shown too.",
+   "where": [
+    "OTHER_CHARS",
+    "standing",
+    "place",
+    "companion",
+    "improve"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L4-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After an empty reply the next request is shortened and asks for economy.",
+   "where": [
+    "improve",
+    "build_request"
+   ],
+   "why_this_kind": "Ambiguous: it reacts to a failed call but on its own only changes what the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Always send the full request."
+  },
+  {
+   "id": "L4-09",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last round gets guidance on fixing established causes and holding up on new puzzles.",
+   "where": [
+    "LAST",
+    "improve"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L4-10",
+   "kind": "prompt",
+   "place": "both",
+   "change": "The reply format asks for an END line per file and is placed at the end of solver requests.",
+   "where": [
+    "FORM",
+    "SOLVER",
+    "improve"
+   ],
+   "why_this_kind": "It changes the wording and placement of the format instructions.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original FORM and its place inside SOLVER."
+  },
+  {
+   "id": "L4-11",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L4-12",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Code detects partial credit and full credit for answers that differ from the given one.",
+   "where": [
+    "standing"
+   ],
+   "why_this_kind": "Ambiguous: it is a light summary but on its own it computes evidence about the scoring rule.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L4-13"
+   ],
+   "how_to_put_back": "Remove the code that computes this scoring evidence."
+  },
+  {
+   "id": "L4-13",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback explains what those scoring patterns imply.",
+   "where": [
+    "standing"
+   ],
+   "why_this_kind": "It is the text that presents the tool's output to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-12"
+   ],
+   "how_to_put_back": "Remove the section that presents this output."
+  },
+  {
+   "id": "L4-14",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally for up to 60 seconds over all practice puzzles.",
+   "where": [
+    "run_probe",
+    "run_script",
+    "limit_memory",
+    "MEMORY",
+    "HEAD",
+    "TAIL",
+    "improve"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L4-15",
+    "L4-23"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L4-15",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests recommend probes for testing hypotheses and stress testing and keep all earlier probes and their output visible.",
+   "where": [
+    "PROBE",
+    "improve"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-14"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L4-16",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Unanswered and wrongly answered and some hard solved puzzles are rerun locally to expose exceptions and running times.",
+   "where": [
+    "RUNNER",
+    "run_notes",
+    "run_script",
+    "standing"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L4-17"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L4-17",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback presents the reruns and asks the model to look for hidden exceptions and slow runs.",
+   "where": [
+    "standing",
+    "run_notes"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-16"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L4-18",
+   "kind": "search",
+   "place": "improve",
+   "change": "With at least three calls two independent opening drafts are requested in parallel.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides how many drafts are requested at once.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L4-19"
+   ],
+   "how_to_put_back": "Request one draft at a time with api.ask."
+  },
+  {
+   "id": "L4-19",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "One opening draft is told to be faithful and the other to act as a sceptic.",
+   "where": [
+    "ANGLES",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording that steers each parallel draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-18"
+   ],
+   "how_to_put_back": "Send every parallel draft the same plain request."
+  },
+  {
+   "id": "L4-20",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L4-21",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry up to three variants of solve.py that are tried with spare trials.",
+   "where": [
+    "MAX_VARIANTS",
+    "improve",
+    "evaluate"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L4-22"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L4-22",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain variants with an example and report each variant's score.",
+   "where": [
+    "VARIANTS",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-21"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L4-23",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score the search moves to a review round that repeats only if a probe ran.",
+   "where": [
+    "SOLVED",
+    "improve"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L4-14",
+    "L4-24"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L4-24",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Review rounds ask the model to compare the draft with the description and change only real weaknesses.",
+   "where": [
+    "REVIEW",
+    "standing",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-23"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L4-25",
+   "kind": "search",
+   "place": "improve",
+   "change": "A repair of the best draft replaces it on a tie.",
+   "where": [
+    "place",
+    "improve"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L4-26",
+   "kind": "search",
+   "place": "both",
+   "change": "Errors are caught per round with a plainer fallback request and rewrite keeps any coach that already passed.",
+   "where": [
+    "improve",
+    "rewrite",
+    "standing"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L4-27",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates fences and stray whitespace and recovers files missing END lines and markers are not spelled out in the source.",
+   "where": [
+    "parse_files",
+    "unfence",
+    "MARK",
+    "END",
+    "show"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L4-28",
+   "kind": "search",
+   "place": "both",
+   "change": "Drafts are rejected for bad names or excess size or missing required functions.",
+   "where": [
+    "check",
+    "check_size",
+    "check_solver",
+    "check_improver"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L4-29",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "The rewrite instructions advise few careful changes and guarding against crashes and reading score gaps as overfitting.",
+   "where": [
+    "IMPROVER"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  },
+  {
+   "id": "L4-30",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows up to three calls and ends after one successful review of a working coach.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-32"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L4-31",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a dry run in a made-up world that executes solvers and checks that good drafts are kept.",
+   "where": [
+    "DRY_RUN",
+    "INSIDE",
+    "dry_run",
+    "run_script"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-32"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L4-32",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback reports the passed dry run and shows unusable drafts for correction.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L4-30",
+    "L4-31"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line5": [
+  {
+   "id": "L5-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring rules and unseen cases and anytime search and fallbacks and a signal-based time guard.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L5-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model is asked to keep docstring notes in solve.py and later rounds are told to treat them as claims.",
+   "where": [
+    "SOLVER",
+    "CAUSES"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L5-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 70000 characters.",
+   "where": [
+    "SHOWN_CHARS",
+    "PUZZLE_CHARS",
+    "choose_shown",
+    "build_request",
+    "show_puzzle",
+    "dump"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L5-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last quarter of the puzzles is withheld from the listing and feedback compares scores on shown and unshown ones.",
+   "where": [
+    "choose_shown",
+    "describe",
+    "mean"
+   ],
+   "why_this_kind": "Ambiguous: it measures generalization but on its own only changes which puzzles and results the model sees.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop withholding puzzles and drop the seen-versus-unseen comparison."
+  },
+  {
+   "id": "L5-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback replaces the full score list with per-level means and up to 14 failures across levels and advice on finding causes.",
+   "where": [
+    "FAILED",
+    "FAILED_CHARS",
+    "describe",
+    "mean",
+    "CAUSES"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L5-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback lists the scores of all drafts in order.",
+   "where": [
+    "describe"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L5-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The most complementary other draft and any unusable reply are shown with their source.",
+   "where": [
+    "OTHER_CHARS",
+    "describe",
+    "refine"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L5-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last round is told to keep solve.py safe and put bolder ideas in variant.py.",
+   "where": [
+    "LAST",
+    "refine"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L5-09",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After a round without gain the request asks the model to test shared assumptions.",
+   "where": [
+    "STUCK",
+    "is_stuck",
+    "describe"
+   ],
+   "why_this_kind": "It changes the instructions given after a failed improvement.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra instructions shown after no progress."
+  },
+  {
+   "id": "L5-10",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "dump",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L5-11",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally for 40 seconds with all practice puzzles and the real try-out results.",
+   "where": [
+    "SCRIPT_SECONDS",
+    "PROBE_CHARS",
+    "LOCAL_SECONDS",
+    "SCRIPT_LAUNCHER",
+    "run_script",
+    "stop_group",
+    "pack_results",
+    "write_files",
+    "refine"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L5-12"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L5-12",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain probes for comparing readings and stress testing and keep all earlier probe output visible.",
+   "where": [
+    "PROBE",
+    "refine",
+    "describe"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-11"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L5-13",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written tune.py runs locally before the variant is scored and may replace variant.py with local time reserved for the last round.",
+   "where": [
+    "run_script",
+    "refine",
+    "TUNE_CHARS",
+    "LOCAL_SECONDS",
+    "diagnose"
+   ],
+   "why_this_kind": "Ambiguous: its output enters the search but the core idea is a solver produced by local code.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L5-14",
+    "L5-20"
+   ],
+   "how_to_put_back": "Ignore tune.py and drop the reserved local time."
+  },
+  {
+   "id": "L5-14",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain how to tune settings with tune.py and show its output.",
+   "where": [
+    "TUNE",
+    "refine"
+   ],
+   "why_this_kind": "It is the wording around the tuning tool and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-13"
+   ],
+   "how_to_put_back": "Remove the tuning instructions and output section."
+  },
+  {
+   "id": "L5-15",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Sixteen puzzles per draft with failures first are rerun locally for timings and tracebacks.",
+   "where": [
+    "DIAGNOSED",
+    "LOCAL_SECONDS",
+    "RUNNER",
+    "diagnose",
+    "write_files",
+    "assess"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L5-16"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L5-16",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows the slowest time and the time and traceback for each failure.",
+   "where": [
+    "describe"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-15"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L5-17",
+   "kind": "search",
+   "place": "improve",
+   "change": "With at least four calls two independent opening drafts are requested in parallel.",
+   "where": [
+    "refine",
+    "ask"
+   ],
+   "why_this_kind": "It decides how many drafts are requested at once.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L5-18"
+   ],
+   "how_to_put_back": "Request one draft at a time with api.ask."
+  },
+  {
+   "id": "L5-18",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The second opening draft is told to compare approaches and pick the one best for hard puzzles.",
+   "where": [
+    "ANGLES",
+    "refine"
+   ],
+   "why_this_kind": "It is the wording that steers each parallel draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-17"
+   ],
+   "how_to_put_back": "Send every parallel draft the same plain request."
+  },
+  {
+   "id": "L5-19",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call.",
+   "where": [
+    "refine"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L5-20",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry one variant.py that is tried with spare trials.",
+   "where": [
+    "refine",
+    "assess"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L5-13",
+    "L5-21"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L5-21",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests recommend a variant that differs where the model is least sure.",
+   "where": [
+    "VARIANT",
+    "refine"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-20"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L5-22",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score one final review round runs without probes or tuning and then the search stops.",
+   "where": [
+    "PERFECT",
+    "refine"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L5-23"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L5-23",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The review round asks the model to find unseen cases the draft would get wrong.",
+   "where": [
+    "REVIEW",
+    "describe"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-22"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L5-24",
+   "kind": "search",
+   "place": "improve",
+   "change": "Ties go to the later round and within a round to solve.py over variant.py.",
+   "where": [
+    "rank",
+    "best_of",
+    "assess",
+    "refine"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L5-25",
+   "kind": "search",
+   "place": "improve",
+   "change": "Leftover trials rescore up to three close contenders and the best average wins.",
+   "where": [
+    "CLOSE",
+    "CONTENDERS",
+    "confirm",
+    "improve"
+   ],
+   "why_this_kind": "It decides what is tried out and which draft is finally chosen.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Return the best draft directly without rescoring."
+  },
+  {
+   "id": "L5-26",
+   "kind": "search",
+   "place": "both",
+   "change": "Exceptions in model calls and try-outs and the search are caught so the best draft survives.",
+   "where": [
+    "improve",
+    "ask",
+    "assess"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L5-27",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates Windows line endings and code fences and a missing final end marker.",
+   "where": [
+    "parse_files"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L5-28",
+   "kind": "search",
+   "place": "both",
+   "change": "Drafts are checked for size and required functions and badly named solver files are dropped.",
+   "where": [
+    "check",
+    "allowed_name",
+    "check_names",
+    "assess",
+    "refine"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L5-29",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "The rewrite instructions advise few well-reasoned changes and harmless failure of auxiliary steps.",
+   "where": [
+    "IMPROVER"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  },
+  {
+   "id": "L5-30",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "The rewrite instructions describe what the toy-world acceptance test requires.",
+   "where": [
+    "IMPROVER"
+   ],
+   "why_this_kind": "It is the text that presents the tool's output to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-32"
+   ],
+   "how_to_put_back": "Remove the section that presents this output."
+  },
+  {
+   "id": "L5-31",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "The second rewrite call builds on the first draft even if it failed and only a working coach is returned.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-33"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L5-32",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a toy-world run that requires all calls to be used and the given solver returned.",
+   "where": [
+    "HARNESS",
+    "toy_run",
+    "write_files"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L5-30",
+    "L5-33"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L5-33",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback shows the draft together with the outcome of its acceptance check.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L5-31",
+    "L5-32"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line6": [
+  {
+   "id": "L6-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring general rules and targeting the scoring and self-checks and timed search and reporting caught errors.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L6-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 60000 characters.",
+   "where": [
+    "SHOWN_CHARS",
+    "build_request",
+    "show_puzzle"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L6-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last quarter of the puzzles is withheld from the listing and feedback compares scores on shown and unshown ones.",
+   "where": [
+    "build_request",
+    "describe",
+    "mean"
+   ],
+   "why_this_kind": "Ambiguous: it measures generalization but on its own only changes which puzzles and results the model sees.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop withholding puzzles and drop the seen-versus-unseen comparison."
+  },
+  {
+   "id": "L6-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback adds per-level means and repair advice and shows up to ten failures across levels.",
+   "where": [
+    "FAILED",
+    "FAILED_CHARS",
+    "describe",
+    "mean"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L6-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model writes notes before its files and they are forwarded with each draft.",
+   "where": [
+    "EXPLORE",
+    "take",
+    "describe"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L6-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Every other draft is summarized with its score and the puzzles it gained and lost.",
+   "where": [
+    "describe"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L6-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Rival drafts that won somewhere and unusable replies are shown as quoted text and empty replies get advice.",
+   "where": [
+    "RIVAL_CHARS",
+    "BROKEN_CHARS",
+    "describe",
+    "describe_broken",
+    "quote",
+    "take"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L6-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests state how many sessions remain and the last asks for a reliable rechecked solver.",
+   "where": [
+    "LAST",
+    "closing",
+    "improve"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L6-09",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After a draft without progress the request asks the model to question shared readings.",
+   "where": [
+    "STUCK",
+    "no_progress",
+    "improve"
+   ],
+   "why_this_kind": "It changes the instructions given after a failed improvement.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra instructions shown after no progress."
+  },
+  {
+   "id": "L6-10",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L6-11",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written explore.py is run locally for up to 90 seconds with all practice puzzles and the scored answers of all drafts.",
+   "where": [
+    "EXPLORE_SECONDS",
+    "LOCAL_SECONDS",
+    "LIMITS",
+    "RUN_EXPLORE",
+    "run_local",
+    "run_explore",
+    "experiment",
+    "scored_answers",
+    "take"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L6-12",
+    "L6-13"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L6-12",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain experiments and show the source and output of every earlier one.",
+   "where": [
+    "EXPLORE",
+    "LAST",
+    "closing",
+    "describe"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-11"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L6-13",
+   "kind": "tools",
+   "place": "improve",
+   "change": "An options.py rewritten by explore.py is collected and tried as a rival even in the last session.",
+   "where": [
+    "experiment",
+    "run_explore",
+    "run_local"
+   ],
+   "why_this_kind": "Ambiguous: the result is tried out through the rival mechanism but the core idea is settings produced by local code.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L6-11",
+    "L6-14",
+    "L6-18"
+   ],
+   "how_to_put_back": "Stop collecting and trying the rewritten options.py."
+  },
+  {
+   "id": "L6-14",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain how explore.py can tune options.py and report the outcome.",
+   "where": [
+    "EXPLORE",
+    "LAST",
+    "experiment"
+   ],
+   "why_this_kind": "It is the wording around the tuning tool.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-13"
+   ],
+   "how_to_put_back": "Remove the tuning instructions and report."
+  },
+  {
+   "id": "L6-15",
+   "kind": "tools",
+   "place": "improve",
+   "change": "The best draft is rerun locally on the tested puzzles for timings and tracebacks.",
+   "where": [
+    "TIMING_SECONDS",
+    "TIMING_MB",
+    "LOCAL_SECONDS",
+    "LIMITS",
+    "RUN_PUZZLE",
+    "run_puzzles",
+    "run_local",
+    "describe"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L6-16"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L6-16",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback lists the slowest puzzles and the rerun output for each failure.",
+   "where": [
+    "describe"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-15"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L6-17",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call plus two spare runs.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-18"
+   ],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L6-18",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry up to three rival options.py files that are tried with spare trials.",
+   "where": [
+    "VARIANTS",
+    "take",
+    "measure",
+    "try_variants",
+    "try_rival"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L6-13",
+    "L6-17",
+    "L6-19"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L6-19",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain rival settings and their scores are appended to the notes.",
+   "where": [
+    "SOLVER",
+    "try_variants",
+    "try_rival"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-18"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L6-20",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score one review round runs and then the search stops.",
+   "where": [
+    "PERFECT",
+    "improve"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L6-21"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L6-21",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The review round asks the model to mend only real weaknesses for new puzzles.",
+   "where": [
+    "REVIEW",
+    "describe",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-20"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L6-22",
+   "kind": "search",
+   "place": "improve",
+   "change": "The later draft wins a tie.",
+   "where": [
+    "pick"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L6-23",
+   "kind": "search",
+   "place": "improve",
+   "change": "Errors per reply are caught and a plain fallback replaces failed feedback.",
+   "where": [
+    "improve",
+    "take"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L6-24",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing is lenient about fences and names and missing end markers and salvages a solver from a bare code block.",
+   "where": [
+    "parse_files",
+    "parse_fenced",
+    "take"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L6-25",
+   "kind": "search",
+   "place": "both",
+   "change": "Drafts are rejected for bad file names or exceeding 10 files or 100 KB.",
+   "where": [
+    "check",
+    "take",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L6-26",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "The rewrite instructions advise simple safe changes over elaborate risky ones.",
+   "where": [
+    "IMPROVER"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  },
+  {
+   "id": "L6-27",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows a third call only while no working coach exists and stops on an empty reply.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-29"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L6-28",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a smoke test with a fake api that also keeps output about caught errors.",
+   "where": [
+    "SMOKE",
+    "smoke",
+    "run_local"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-29"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L6-29",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback shows the smoke-test verdict and caught errors and the text of unusable replies.",
+   "where": [
+    "rewrite",
+    "describe_broken",
+    "quote",
+    "BROKEN_CHARS"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L6-27",
+    "L6-28"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line7": [
+  {
+   "id": "L7-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring general rules and unseen cases and anytime search and fallbacks and partial credit.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L7-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 90000 characters.",
+   "where": [
+    "SHOWN_CHARS",
+    "LEVELS",
+    "build_request"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L7-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The first round does not see about a quarter of the puzzles and later rounds are told the first draft's scores on seen and unseen ones.",
+   "where": [
+    "hold_back",
+    "carry_over",
+    "build_request",
+    "build"
+   ],
+   "why_this_kind": "Ambiguous: it measures generalization but on its own only changes which puzzles and results the model sees.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop withholding puzzles and drop the seen-versus-unseen comparison."
+  },
+  {
+   "id": "L7-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback adds per-level means and shows as many failures with scores as fit in 24000 characters.",
+   "where": [
+    "FAILED_CHARS",
+    "LEVELS",
+    "describe"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L7-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model begins replies with notes that are handed to the next session.",
+   "where": [
+    "SOLVER",
+    "build",
+    "describe"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-06"
+   ],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L7-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests recall earlier rounds with notes and probe output and list puzzles no version solved or another version did better on.",
+   "where": [
+    "HISTORY_CHARS",
+    "PRINTED",
+    "remember",
+    "recall",
+    "overview",
+    "build"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-05",
+    "L7-10"
+   ],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L7-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Unusable and dropped drafts are shown with their files and the puzzles gained and lost.",
+   "where": [
+    "build"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L7-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "A closing message states how many rounds remain and gives careful guidance for the last.",
+   "where": [
+    "closing",
+    "build"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L7-09",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L7-10",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally for up to 120 seconds with all practice puzzles and the scored answers of all versions.",
+   "where": [
+    "PROBE",
+    "PROBE_SECONDS",
+    "PROBE_CHARS",
+    "WORK_SECONDS",
+    "work",
+    "LIMIT",
+    "PROBING",
+    "run",
+    "write_files",
+    "probe_report",
+    "build",
+    "improve"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L7-06",
+    "L7-11"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L7-11",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain probes for testing hypotheses and rebuilding scoring and stress testing and show the last probe and its output.",
+   "where": [
+    "SOLVER",
+    "closing",
+    "probe_report"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-10"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L7-12",
+   "kind": "tools",
+   "place": "improve",
+   "change": "The best draft is rerun locally to measure processor time and crashes.",
+   "where": [
+    "LOCAL_SECONDS",
+    "WORK_SECONDS",
+    "work",
+    "LIMIT",
+    "TIMED",
+    "run",
+    "write_files",
+    "local_report"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L7-13"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L7-13",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows a timing summary and sample crashes.",
+   "where": [
+    "local_report"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-12"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L7-14",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call.",
+   "where": [
+    "build"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L7-15",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry up to two variants of solve.py or four in the last round and a sound variant rescues a broken solve.py.",
+   "where": [
+    "VARIANTS",
+    "USUAL_VARIANTS",
+    "attempt",
+    "spare_variants",
+    "take_variants",
+    "rescue",
+    "build"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L7-16"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L7-16",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests encourage variants and report losing ones with their source.",
+   "where": [
+    "closing",
+    "compare"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-15"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L7-17",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score the search continues in review mode and stops when a review sends no files.",
+   "where": [
+    "PERFECT",
+    "build"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L7-18"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L7-18",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Review rounds ask the model to look for weaknesses on new puzzles.",
+   "where": [
+    "closing",
+    "build"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-17"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L7-19",
+   "kind": "search",
+   "place": "improve",
+   "change": "A new draft replaces the best one on a tie.",
+   "where": [
+    "build"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L7-20",
+   "kind": "search",
+   "place": "both",
+   "change": "Exceptions in the search and model calls and try-outs are caught so the best draft survives.",
+   "where": [
+    "improve",
+    "ask",
+    "attempt"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L7-21",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates Windows line endings and code fences and a missing final end marker.",
+   "where": [
+    "parse_files"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L7-22",
+   "kind": "search",
+   "place": "both",
+   "change": "File names and total size are checked and stray badly named solver files are dropped.",
+   "where": [
+    "check",
+    "too_big",
+    "check_improver",
+    "build"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L7-23",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "The rewrite instructions stress that calls are scarce and advise few sound changes traced by hand.",
+   "where": [
+    "IMPROVER"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  },
+  {
+   "id": "L7-24",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows up to three calls and ends after one successful review or a review without files.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-26"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L7-25",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a rehearsal against a stand-in api that executes solvers.",
+   "where": [
+    "REHEARSAL",
+    "check_improver",
+    "run",
+    "write_files"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-26"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L7-26",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback reports the passed rehearsal and offers a no-change reply and shows unusable drafts.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L7-24",
+    "L7-25"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line8": [
+  {
+   "id": "L8-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on checking rules and generalization and fitted constants and expected score and self-checks and combined methods.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L8-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 60000 characters.",
+   "where": [
+    "EXAMPLE_CHARS",
+    "build_request"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L8-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last fifth of the tested puzzles is withheld from the listing and scores on unshown puzzles are reported.",
+   "where": [
+    "build_request",
+    "standing"
+   ],
+   "why_this_kind": "Ambiguous: it measures generalization but on its own only changes which puzzles and results the model sees.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop withholding puzzles and drop the seen-versus-unseen comparison."
+  },
+  {
+   "id": "L8-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows failures rotating across levels with unseen ones first within 30000 characters and gives repair advice.",
+   "where": [
+    "FAILURE_CHARS",
+    "LEVELS",
+    "show_failures",
+    "standing"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L8-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model writes notes before its files and they are forwarded with each attempt.",
+   "where": [
+    "SOLVER",
+    "use_reply",
+    "standing"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L8-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Every attempt is listed with per-level means and differences from the best and puzzles nobody solved are named.",
+   "where": [
+    "standing",
+    "levels"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L8-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The strongest rival and unusable drafts are shown with their source.",
+   "where": [
+    "SOURCE_CHARS",
+    "standing",
+    "use_reply"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L8-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last round is told the better program is kept and to recheck its code.",
+   "where": [
+    "LAST",
+    "improve"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L8-09",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After an attempt without gain the request asks for another cause.",
+   "where": [
+    "standing"
+   ],
+   "why_this_kind": "It changes the instructions given after a failed improvement.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra instructions shown after no progress."
+  },
+  {
+   "id": "L8-10",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L8-11",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Code finds answers that earned full score despite differing from the given one.",
+   "where": [
+    "show_alternatives",
+    "same"
+   ],
+   "why_this_kind": "Ambiguous: it is a light summary but on its own it computes evidence about the scoring rule.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-12"
+   ],
+   "how_to_put_back": "Remove the code that computes this scoring evidence."
+  },
+  {
+   "id": "L8-12",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows examples of such answers.",
+   "where": [
+    "show_alternatives",
+    "standing"
+   ],
+   "why_this_kind": "It is the text that presents the tool's output to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-11"
+   ],
+   "how_to_put_back": "Remove the section that presents this output."
+  },
+  {
+   "id": "L8-13",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally for up to 90 seconds with all practice puzzles and the results of all attempts.",
+   "where": [
+    "PROBE_SECONDS",
+    "OWN_SECONDS",
+    "PROBE_RUNNER",
+    "run_probe",
+    "run_process",
+    "write_files",
+    "use_reply"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-14",
+    "L8-15",
+    "L8-33"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L8-14",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain probes and show the output of each attempt's probe.",
+   "where": [
+    "PROBE",
+    "standing",
+    "use_reply",
+    "improve"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-13"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L8-15",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A tuned.py written by the probe is collected as a candidate.",
+   "where": [
+    "run_probe",
+    "use_reply"
+   ],
+   "why_this_kind": "Ambiguous: the result enters the search but the core idea is solver code produced locally.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-13",
+    "L8-16",
+    "L8-17"
+   ],
+   "how_to_put_back": "Stop collecting solver files written by the local script."
+  },
+  {
+   "id": "L8-16",
+   "kind": "search",
+   "place": "improve",
+   "change": "One variant trial is reserved to try the tuned version.",
+   "where": [
+    "use_reply"
+   ],
+   "why_this_kind": "Ambiguous: it serves the tuning tool but on its own decides whether trials are spent on a candidate.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-15",
+    "L8-26"
+   ],
+   "how_to_put_back": "Never try tuned versions and drop the trials reserved for them."
+  },
+  {
+   "id": "L8-17",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain how a probe can fit constants into tuned.py.",
+   "where": [
+    "TUNE",
+    "improve",
+    "use_reply"
+   ],
+   "why_this_kind": "It is the wording that invites use of the tuning tool.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-15"
+   ],
+   "how_to_put_back": "Remove the tuning instructions."
+  },
+  {
+   "id": "L8-18",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A new best draft is rerun locally on failed and a few hard solved puzzles for timing and exceptions.",
+   "where": [
+    "OWN_SECONDS",
+    "RUNNER",
+    "run_solver",
+    "measure",
+    "run_process",
+    "write_files",
+    "use_reply"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-19"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L8-19",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows those timings and exceptions.",
+   "where": [
+    "show_failures",
+    "standing"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-18"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L8-20",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Up to 12 variants are run locally and counted by exact match when exact match appears to predict full score.",
+   "where": [
+    "SCREENED",
+    "SCREEN_SECONDS",
+    "SCREEN_PUZZLES",
+    "SCREEN_LEAST",
+    "screen",
+    "exact_tells",
+    "same",
+    "run_solver",
+    "RUNNER",
+    "evaluate_variants"
+   ],
+   "why_this_kind": "It runs and scores solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-21",
+    "L8-22",
+    "L8-26"
+   ],
+   "how_to_put_back": "Remove the local evaluation and rely only on api.try_out."
+  },
+  {
+   "id": "L8-21",
+   "kind": "search",
+   "place": "improve",
+   "change": "The variants ranked best locally are the ones sent to the real scorer.",
+   "where": [
+    "evaluate_variants",
+    "improve"
+   ],
+   "why_this_kind": "Ambiguous: it consumes tool output but on its own decides which drafts are tried.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-20"
+   ],
+   "how_to_put_back": "Try variants in their declared order."
+  },
+  {
+   "id": "L8-22",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain local screening and report the exact-match counts.",
+   "where": [
+    "HOW_SCREENED",
+    "HOW_TRIED",
+    "VARIANTS",
+    "improve",
+    "evaluate_variants"
+   ],
+   "why_this_kind": "It is the text that presents the tool's output to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-20"
+   ],
+   "how_to_put_back": "Remove the section that presents this output."
+  },
+  {
+   "id": "L8-23",
+   "kind": "search",
+   "place": "improve",
+   "change": "With at least four calls two independent opening drafts are requested in parallel.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides how many drafts are requested at once.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-24"
+   ],
+   "how_to_put_back": "Request one draft at a time with api.ask."
+  },
+  {
+   "id": "L8-24",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "One opening draft aims for an exact method and the other questions the obvious reading.",
+   "where": [
+    "SLANTS",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording that steers each parallel draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-23"
+   ],
+   "how_to_put_back": "Send every parallel draft the same plain request."
+  },
+  {
+   "id": "L8-25",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset in whole level groups sized so trials cover every call plus two spare runs.",
+   "where": [
+    "SPARE_ROUNDS",
+    "LEVELS",
+    "choose_tested"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-26",
+    "L8-28",
+    "L8-32"
+   ],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L8-26",
+   "kind": "search",
+   "place": "improve",
+   "change": "Variants declared by a VARIANT constant in solve.py are tried with spare trials and the winner is written back.",
+   "where": [
+    "variants_allowed",
+    "evaluate_variants",
+    "evaluate"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-16",
+    "L8-20",
+    "L8-25",
+    "L8-27"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L8-27",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain how to declare variants and report how each scored.",
+   "where": [
+    "VARIANTS",
+    "HOW_TRIED",
+    "evaluate_variants",
+    "standing"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-26"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L8-28",
+   "kind": "search",
+   "place": "improve",
+   "change": "A perfect draft is tried once on additional practice puzzles and other drafts are then discarded.",
+   "where": [
+    "widen",
+    "improve"
+   ],
+   "why_this_kind": "It decides which puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-25"
+   ],
+   "how_to_put_back": "Remove the widening step."
+  },
+  {
+   "id": "L8-29",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score one final review round runs without probes or variants and then the search stops.",
+   "where": [
+    "PERFECT",
+    "improve",
+    "use_reply"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L8-30"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L8-30",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The review round asks the model to fix real weaknesses for new puzzles.",
+   "where": [
+    "HARDEN",
+    "standing",
+    "improve"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-29"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L8-31",
+   "kind": "search",
+   "place": "improve",
+   "change": "The latest draft wins a tie.",
+   "where": [
+    "pick"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L8-32",
+   "kind": "search",
+   "place": "improve",
+   "change": "Leftover trials compare the two best drafts on untested practice puzzles.",
+   "where": [
+    "play_off",
+    "improve"
+   ],
+   "why_this_kind": "It decides what is tried out and which draft is finally chosen.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-25"
+   ],
+   "how_to_put_back": "Return the best draft directly without the final comparison."
+  },
+  {
+   "id": "L8-33",
+   "kind": "search",
+   "place": "improve",
+   "change": "A reply holding only a probe is accepted without being treated as unusable.",
+   "where": [
+    "use_reply"
+   ],
+   "why_this_kind": "It decides how a reply without a draft is handled.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-13"
+   ],
+   "how_to_put_back": "Treat such replies as unusable again."
+  },
+  {
+   "id": "L8-34",
+   "kind": "search",
+   "place": "improve",
+   "change": "Errors per call and reply are caught and the search gives up after three failed calls.",
+   "where": [
+    "improve",
+    "evaluate_variants"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L8-35",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates code fences and stray whitespace and a missing final end marker.",
+   "where": [
+    "parse_files"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L8-36",
+   "kind": "search",
+   "place": "both",
+   "change": "Drafts are rejected for bad names or excess size or missing required functions.",
+   "where": [
+    "check",
+    "use_reply",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L8-37",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows up to three calls and keeps the last working coach and stops when a review returns no files.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-39"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L8-38",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass toy jobs with a pretended api covering variants and tuning and full scores.",
+   "where": [
+    "SMOKE",
+    "SMOKE_FLAG",
+    "smoke_test",
+    "run_process",
+    "write_files"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-39"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L8-39",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback reports the passed toy job and offers a KEEP reply and shows unusable drafts.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L8-37",
+    "L8-38"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line9": [
+  {
+   "id": "L9-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring general rules and avoiding overfitting and output format and relative timing and fallbacks.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L9-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The first request gets a task to seek exact rules sceptically and to use the probe broadly.",
+   "where": [
+    "FIRST",
+    "improve"
+   ],
+   "why_this_kind": "It is guidance given only for the first draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the first-solver task."
+  },
+  {
+   "id": "L9-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 70000 characters each labeled with its level.",
+   "where": [
+    "SHOWN_CHARS",
+    "build_request",
+    "show_puzzle"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L9-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback adds per-level means and up to 14 failures including hard ones and repair advice with extra advice for low scores.",
+   "where": [
+    "FAILED",
+    "CLIP",
+    "describe",
+    "scores_line",
+    "standing",
+    "REPAIR",
+    "LOW"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L9-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model begins replies with notes and all earlier notes are shown with the reply format moved to the end.",
+   "where": [
+    "NOTES_CHARS",
+    "closing",
+    "parse_notes",
+    "judge",
+    "standing",
+    "SOLVER"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L9-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Every attempt is listed in order with its outcome and puzzles no attempt solved are named.",
+   "where": [
+    "standing",
+    "outcome",
+    "unsolved"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L9-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The most complementary other attempt and the latest unusable reply are shown with their source.",
+   "where": [
+    "SOURCE_CHARS",
+    "standing",
+    "gains",
+    "gains_line",
+    "last_failure",
+    "UNUSABLE"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L9-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last round is told to put sure corrections in solve.py and doubtful ones elsewhere and to recheck its code.",
+   "where": [
+    "LAST",
+    "improve"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L9-09",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "After a round without progress the request asks the model to test shared assumptions.",
+   "where": [
+    "STUCK",
+    "is_stuck",
+    "standing"
+   ],
+   "why_this_kind": "It changes the instructions given after a failed improvement.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra instructions shown after no progress."
+  },
+  {
+   "id": "L9-10",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end.",
+   "where": [
+    "clip"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L9-11",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally for up to 90 seconds with all practice puzzles and the results of all attempts.",
+   "where": [
+    "PROBE_SECONDS",
+    "PROBE_CHARS",
+    "LOCAL_SECONDS",
+    "SPENT",
+    "run_local",
+    "run_script",
+    "limit",
+    "history",
+    "judge"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L9-12",
+    "L9-13",
+    "L9-22"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L9-12",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain probes for testing hypotheses and generated puzzles and show every earlier probe and its output.",
+   "where": [
+    "PROBE",
+    "REVIEW",
+    "standing"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-11"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L9-13",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Solver files written by the probe are collected as a candidate.",
+   "where": [
+    "collect",
+    "run_script",
+    "run_local",
+    "judge"
+   ],
+   "why_this_kind": "Ambiguous: the result enters the search but the core idea is solver code produced locally.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L9-11",
+    "L9-14",
+    "L9-15"
+   ],
+   "how_to_put_back": "Stop collecting solver files written by the local script."
+  },
+  {
+   "id": "L9-14",
+   "kind": "search",
+   "place": "improve",
+   "change": "The probe-written version is scored before variants and variants build on whichever won.",
+   "where": [
+    "judge",
+    "extras"
+   ],
+   "why_this_kind": "Ambiguous: it serves the tuning tool but on its own decides whether trials are spent on a candidate.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-13",
+    "L9-19"
+   ],
+   "how_to_put_back": "Never try tuned versions and drop the trials reserved for them."
+  },
+  {
+   "id": "L9-15",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain how a probe can choose settings and write solver files.",
+   "where": [
+    "PROBE",
+    "LAST",
+    "variant_text"
+   ],
+   "why_this_kind": "It is the wording that invites use of the tuning tool.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-13"
+   ],
+   "how_to_put_back": "Remove the tuning instructions."
+  },
+  {
+   "id": "L9-16",
+   "kind": "tools",
+   "place": "improve",
+   "change": "The best draft is timed locally on ten puzzles and unanswered puzzles are rerun.",
+   "where": [
+    "TIMED",
+    "ONE",
+    "run_one",
+    "timing",
+    "diagnose",
+    "run_local",
+    "describe",
+    "standing"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L9-17"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L9-17",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows the timings and rerun output.",
+   "where": [
+    "describe",
+    "timing"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-16"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L9-18",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L9-19",
+   "kind": "search",
+   "place": "improve",
+   "change": "Each reply may carry up to three variants of solve.py with spare trials shared evenly over remaining rounds.",
+   "where": [
+    "VARIANTS",
+    "extras",
+    "judge",
+    "new_attempt"
+   ],
+   "why_this_kind": "It decides how many drafts one reply yields and which are tried.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L9-14",
+    "L9-20",
+    "L9-22"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L9-20",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain variants and show a diff of each extra attempt.",
+   "where": [
+    "variant_text",
+    "difference",
+    "standing"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-19"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L9-21",
+   "kind": "search",
+   "place": "improve",
+   "change": "Results of previously scored identical files are reused.",
+   "where": [
+    "score",
+    "judge"
+   ],
+   "why_this_kind": "It decides whether trials are spent on a draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Always call api.try_out."
+  },
+  {
+   "id": "L9-22",
+   "kind": "search",
+   "place": "improve",
+   "change": "A reply with only a probe or variants is accepted on top of the base files.",
+   "where": [
+    "judge"
+   ],
+   "why_this_kind": "It decides how a reply without a draft is handled.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-11",
+    "L9-19"
+   ],
+   "how_to_put_back": "Treat such replies as unusable again."
+  },
+  {
+   "id": "L9-23",
+   "kind": "search",
+   "place": "improve",
+   "change": "At full score reviews continue until one changes nothing and sends no probe.",
+   "where": [
+    "PERFECT",
+    "improve"
+   ],
+   "why_this_kind": "It decides when the search stops or spends a further call.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L9-24"
+   ],
+   "how_to_put_back": "Keep looping until calls or trials run out, as the original did."
+  },
+  {
+   "id": "L9-24",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Review rounds ask the model to look for weaknesses on new puzzles.",
+   "where": [
+    "REVIEW",
+    "standing"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-23"
+   ],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L9-25",
+   "kind": "search",
+   "place": "improve",
+   "change": "A later changed main attempt wins a tie.",
+   "where": [
+    "improve"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L9-26",
+   "kind": "search",
+   "place": "improve",
+   "change": "Exceptions per round and try-out are caught and the loop continues even without trials.",
+   "where": [
+    "improve",
+    "score"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L9-27",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates code fences and stray whitespace and a missing final end marker.",
+   "where": [
+    "parse_files"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L9-28",
+   "kind": "search",
+   "place": "both",
+   "change": "Badly named files are dropped and oversized programs and coaches missing required functions are rejected.",
+   "where": [
+    "judge",
+    "rewrite",
+    "new_attempt",
+    "check_improver"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L9-29",
+   "kind": "search",
+   "place": "rewrite",
+   "change": "Rewrite allows up to three calls that build even on broken drafts and ends after one successful review.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It decides how rewrite calls are spent and which coach draft is kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-31"
+   ],
+   "how_to_put_back": "Restore the original two-call rewrite procedure."
+  },
+  {
+   "id": "L9-30",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a smoke test with a fake api unless the current coach fails it too.",
+   "where": [
+    "SMOKE",
+    "smoke",
+    "rewrite",
+    "run_script",
+    "limit"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-31"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L9-31",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback shows broken drafts with their problem and reports the passed smoke test.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L9-29",
+    "L9-30"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ],
+ "line10": [
+  {
+   "id": "L10-01",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The solver instructions add advice on inferring rules and answer form and self-checks and partial credit and timed search and generalization.",
+   "where": [
+    "SOLVER"
+   ],
+   "why_this_kind": "It only adds guidance in the words given to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original SOLVER text for this advice."
+  },
+  {
+   "id": "L10-02",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The request shows as many practice puzzles as fit in 70000 characters each labeled with its level.",
+   "where": [
+    "SHOWN_CHARS",
+    "LEVELS",
+    "build_request",
+    "show_puzzle"
+   ],
+   "why_this_kind": "It decides which practice puzzles the model is shown.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Show the first 10 practice puzzles in full again, as the original did."
+  },
+  {
+   "id": "L10-03",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback adds per-level means and up to 15 failures across levels with better answers from other attempts and repair advice.",
+   "where": [
+    "FAILED",
+    "FAILED_CHARS",
+    "LEVELS",
+    "failures",
+    "better_answer",
+    "by_level",
+    "describe"
+   ],
+   "why_this_kind": "It changes which results and failures of the best draft are shown to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original description of the best draft with the four easiest failures."
+  },
+  {
+   "id": "L10-04",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The model writes notes before its files and they are forwarded with each attempt.",
+   "where": [
+    "SOLVER",
+    "notes_of",
+    "describe",
+    "others"
+   ],
+   "why_this_kind": "It carries the model's own words into later requests.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Drop the invitation to write notes and stop forwarding them."
+  },
+  {
+   "id": "L10-05",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Every other attempt is summarized with its score and the puzzles where it did better.",
+   "where": [
+    "others",
+    "by_level"
+   ],
+   "why_this_kind": "It shows the model a record of earlier results.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Stop keeping and showing the history of attempts."
+  },
+  {
+   "id": "L10-06",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The strongest rival and unusable replies are shown with their source.",
+   "where": [
+    "RIVAL_CHARS",
+    "BROKEN_CHARS",
+    "others",
+    "unusable"
+   ],
+   "why_this_kind": "It changes what the model is told about a rejected draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original one-line notes for unusable and dropped drafts."
+  },
+  {
+   "id": "L10-07",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "The last session is told to send a finished solver.",
+   "where": [
+    "search"
+   ],
+   "why_this_kind": "It tells the model how many requests remain and how to use the last one.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the message about remaining requests and the last request."
+  },
+  {
+   "id": "L10-08",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "For a draft that solves all practice puzzles the request asks the model to look for weaknesses on new ones.",
+   "where": [
+    "describe"
+   ],
+   "why_this_kind": "It is the wording given to the model when a draft has the full score.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove these review instructions and use the ordinary request text."
+  },
+  {
+   "id": "L10-09",
+   "kind": "prompt",
+   "place": "both",
+   "change": "Long texts in requests are clipped to their start and end including the job record in rewrite.",
+   "where": [
+    "clip",
+    "rewrite"
+   ],
+   "why_this_kind": "Ambiguous: it is code, but on its own it only limits how much text the model is given.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Make clip return its text unchanged."
+  },
+  {
+   "id": "L10-10",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Code tallies the scores given to answers equal to and different from the example answers.",
+   "where": [
+    "scoring_facts",
+    "scored_answers"
+   ],
+   "why_this_kind": "Ambiguous: it is a light summary but on its own it computes evidence about the scoring rule.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L10-11"
+   ],
+   "how_to_put_back": "Remove the code that computes this scoring evidence."
+  },
+  {
+   "id": "L10-11",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback reports that tally.",
+   "where": [
+    "scoring_facts",
+    "describe"
+   ],
+   "why_this_kind": "It is the text that presents the tool's output to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-10"
+   ],
+   "how_to_put_back": "Remove the section that presents this output."
+  },
+  {
+   "id": "L10-12",
+   "kind": "tools",
+   "place": "improve",
+   "change": "A model-written probe.py is run locally for up to 60 seconds with all practice puzzles and all scored answers so far.",
+   "where": [
+    "PROBE",
+    "PROBE_SECONDS",
+    "PROBE_CHARS",
+    "LOCAL_TOTAL",
+    "timed",
+    "run_probe",
+    "scored_answers",
+    "run_script",
+    "set_limits",
+    "write_files",
+    "SCRIPT_MEMORY",
+    "SCRIPT_OUTPUT",
+    "resource",
+    "handle"
+   ],
+   "why_this_kind": "It runs an analysis script locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L10-13",
+    "L10-22"
+   ],
+   "how_to_put_back": "Remove the local script runner and ignore any such script."
+  },
+  {
+   "id": "L10-13",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain probes for testing rules and scoring formulas and show each probe's output.",
+   "where": [
+    "PROBING",
+    "describe",
+    "others",
+    "handle"
+   ],
+   "why_this_kind": "It is the text around the analysis script and its output.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-12"
+   ],
+   "how_to_put_back": "Remove the instructions for the analysis script and the section showing its output."
+  },
+  {
+   "id": "L10-14",
+   "kind": "tools",
+   "place": "improve",
+   "change": "Each draft is rerun locally to record time and crashes and printed output per puzzle.",
+   "where": [
+    "RUNNER",
+    "RUN_ONE",
+    "LOCAL_SECONDS",
+    "LOCAL_TOTAL",
+    "timed",
+    "run_local",
+    "write_files",
+    "handle"
+   ],
+   "why_this_kind": "It runs solvers locally without the model.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L10-15"
+   ],
+   "how_to_put_back": "Remove the local reruns and return no measurements."
+  },
+  {
+   "id": "L10-15",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Feedback shows local run details and solvers are asked to print diagnostics.",
+   "where": [
+    "local_line",
+    "local_summary",
+    "PRINTED_CHARS",
+    "SOLVER",
+    "describe",
+    "failures",
+    "others"
+   ],
+   "why_this_kind": "It is the text that presents the local measurements to the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-14"
+   ],
+   "how_to_put_back": "Stop inserting the local measurements into the request."
+  },
+  {
+   "id": "L10-16",
+   "kind": "search",
+   "place": "improve",
+   "change": "With at least three calls two independent opening drafts are requested in parallel.",
+   "where": [
+    "search",
+    "ANGLES"
+   ],
+   "why_this_kind": "It decides how many drafts are requested at once.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L10-17"
+   ],
+   "how_to_put_back": "Request one draft at a time with api.ask."
+  },
+  {
+   "id": "L10-17",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "One opening draft focuses on exact rules and the other on the strongest method for hard puzzles.",
+   "where": [
+    "ANGLES",
+    "search"
+   ],
+   "why_this_kind": "It is the wording that steers each parallel draft.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-16"
+   ],
+   "how_to_put_back": "Send every parallel draft the same plain request."
+  },
+  {
+   "id": "L10-18",
+   "kind": "search",
+   "place": "improve",
+   "change": "Drafts are tried on a subset of practice puzzles sized so trials cover every call plus two spare runs.",
+   "where": [
+    "search"
+   ],
+   "why_this_kind": "It decides which practice puzzles are tried out.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-19"
+   ],
+   "how_to_put_back": "Try every draft on all practice puzzles again."
+  },
+  {
+   "id": "L10-19",
+   "kind": "search",
+   "place": "improve",
+   "change": "Up to six alternative settings for constants in solve.py are tried greedily with spare trials.",
+   "where": [
+    "SWITCHES",
+    "MOST_SWITCHES",
+    "read_switches",
+    "try_switches",
+    "constants",
+    "score",
+    "handle"
+   ],
+   "why_this_kind": "Ambiguous: it rewrites code locally but its purpose is to try more drafts per reply.",
+   "can_be_put_back_alone": false,
+   "depends_on": [
+    "L10-18",
+    "L10-20",
+    "L10-21"
+   ],
+   "how_to_put_back": "Try only the single main draft from each reply."
+  },
+  {
+   "id": "L10-20",
+   "kind": "search",
+   "place": "improve",
+   "change": "Leftover trials at the end are spent trying skipped settings on the best draft.",
+   "where": [
+    "use_leftovers",
+    "try_switches",
+    "search"
+   ],
+   "why_this_kind": "It decides what is tried out with spare trials.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-19"
+   ],
+   "how_to_put_back": "Remove the final pass over skipped settings."
+  },
+  {
+   "id": "L10-21",
+   "kind": "prompt",
+   "place": "improve",
+   "change": "Requests explain switches and report the result of each.",
+   "where": [
+    "SWITCHING",
+    "switch_summary",
+    "try_switches",
+    "search"
+   ],
+   "why_this_kind": "It is the wording that invites variants and reports how they did.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-19"
+   ],
+   "how_to_put_back": "Remove the variant instructions and the report on losing variants."
+  },
+  {
+   "id": "L10-22",
+   "kind": "search",
+   "place": "improve",
+   "change": "A reply holding only a probe is accepted without being treated as unusable.",
+   "where": [
+    "handle"
+   ],
+   "why_this_kind": "It decides how a reply without a draft is handled.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-12"
+   ],
+   "how_to_put_back": "Treat such replies as unusable again."
+  },
+  {
+   "id": "L10-23",
+   "kind": "search",
+   "place": "improve",
+   "change": "The later attempt wins a tie.",
+   "where": [
+    "keep_best"
+   ],
+   "why_this_kind": "It decides which draft is kept as the best.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Keep a new draft only when its score is strictly higher."
+  },
+  {
+   "id": "L10-24",
+   "kind": "search",
+   "place": "improve",
+   "change": "Errors per reply and in the search are caught so the best draft survives.",
+   "where": [
+    "improve",
+    "search",
+    "describe"
+   ],
+   "why_this_kind": "It decides what happens when something fails.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Remove the extra error handling so failures propagate as in the original."
+  },
+  {
+   "id": "L10-25",
+   "kind": "search",
+   "place": "both",
+   "change": "Parsing tolerates code fences and stray whitespace and for solvers missing end markers.",
+   "where": [
+    "parse_files",
+    "unfence",
+    "solver_files"
+   ],
+   "why_this_kind": "Ambiguous: parsing is local code, but on its own it decides which replies are accepted and salvages malformed ones.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original parse_files."
+  },
+  {
+   "id": "L10-26",
+   "kind": "search",
+   "place": "both",
+   "change": "Badly named solver files are dropped and badly named or oversized coaches are rejected.",
+   "where": [
+    "solver_files",
+    "check_improver"
+   ],
+   "why_this_kind": "Ambiguous: validation is local code, but on its own it decides which drafts are tried or kept.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original compile-only check and drop the extra validation."
+  },
+  {
+   "id": "L10-27",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "The rewrite instructions advise a few sound changes over many clever ones.",
+   "where": [
+    "IMPROVER"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  },
+  {
+   "id": "L10-28",
+   "kind": "tools",
+   "place": "rewrite",
+   "change": "Each coach draft must pass a dry run against a fake api that also fails on caught internal errors.",
+   "where": [
+    "DRY_RUN",
+    "check_improver",
+    "run_script",
+    "set_limits",
+    "write_files"
+   ],
+   "why_this_kind": "It tests the coach in an invented world without the model.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-29"
+   ],
+   "how_to_put_back": "Remove the toy-world test and accept any coach that passes the static checks."
+  },
+  {
+   "id": "L10-29",
+   "kind": "prompt",
+   "place": "rewrite",
+   "change": "Rewrite feedback reports the passed dry run and shows unusable drafts for repair.",
+   "where": [
+    "rewrite"
+   ],
+   "why_this_kind": "It changes the words or facts given to the model writing the next coach.",
+   "can_be_put_back_alone": true,
+   "depends_on": [
+    "L10-28"
+   ],
+   "how_to_put_back": "Restore the original rewrite request and feedback wording."
+  }
+ ]
+}

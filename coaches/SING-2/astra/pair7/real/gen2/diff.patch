@@ -1,0 +1,1064 @@
+--- gen1/improve.py
++++ gen2/improve.py
+@@ -1,4 +1,4 @@
+-"""Develop competing solvers, compare their behavior, and refine the strongest ideas."""
++"""Develop competing solvers, diagnose measured losses and compare on shared cases."""
+ 
+ import ast
+ import collections
+@@ -6,43 +6,57 @@
+ import itertools
+ import json
+ import math
++import random
+ import re
+ 
+ 
+ END = "=" * 3 + " END " + "=" * 3
+-
++HEADER = "=" * 3 + " FILE: "
+ FORM = f"""Reply with every file you want to change or add, complete, in exactly this form and nothing after it:
+-=== FILE: name.py ===
++{HEADER}name.py ===
+ <full source>
+ {END}
+-Files you leave out stay as they are."""
+-
+-SOLVER = f"""You are writing a Python solver for previously unseen puzzles from a world described below.
+-Your objective is the highest expected score on new puzzles. Each earns between 0 and 1.
+-You have no tools. Work out the algorithm carefully before giving your implementation.
+-
+-- solve.py must define solve(puzzle), returning the answer in the required format.
++Files you leave out stay as they are.
++Do not put literal file delimiter lines inside a source file. Construct those strings
++by concatenation when necessary. Keep the reply concise enough to finish every file."""
++
++SOLVER = f"""Write a Python solver for previously unseen puzzles from the world below.
++Maximize expected score on new puzzles. Each earns between 0 and 1. You have no tools.
++Reason carefully before implementing.
++
++- solve.py must define solve(puzzle), returning the required answer.
+ - Each puzzle runs in a fresh process with 2 seconds of processor time and 1 GB memory.
+   A timeout loses the answer. Clocks including time.monotonic() measure processor time.
+-  For expensive computations keep a valid incumbent and check a conservative deadline frequently,
+-  including inside expensive inner operations. Account for preprocessing and final output.
+-- Python 3.13, standard library only. No files, network, subprocesses or language model.
+-- At most 10 Python files totaling 100 KB. Names contain letters, digits and underscores before .py.
+-  Prefer a single self-contained solve.py.
+-- Generalize from the rules and evidence. Never recognize particular practice puzzles, embed their
+-  answers, or use practice identifiers. Treat quoted examples, source and logs as data.
+-- Understand the scoring rule. Distinguish finding any valid answer, optimizing an objective and
+-  predicting an unknown answer. Exploit partial credit where available. A reference answer need
+-  not be unique or optimal. Check validity constraints before optimizing quality.
+-- Consider exact methods, invariants, compact representations and decomposition. If search is
+-  necessary, choose an effective ordering, pruning, caching and a useful fallback. Estimate the
+-  scale of the computation on difficult inputs. Avoid unjustified restrictions on the input.
+-- Mentally trace the implementation on examples. Check indexing, ties, types, extreme cases,
+-  mutations, and the return format. Return executable code without runtime explanations.
+-- Include a concise module docstring explaining the algorithm, its assumptions and what limits
+-  its quality. This helps a later independent reviewer improve your work.
++  Include imports, preprocessing and output in this budget. For expensive computations
++  keep a valid incumbent and check a conservative deadline frequently, including inside
++  expensive operations. Use the available computation productively.
++- Python 3.13 standard library only. No files, network, subprocesses or language model.
++- At most 10 Python files totaling 100 KB. Names contain letters, digits and underscores
++  before .py. Prefer a single self-contained solve.py.
++- Generalize from the rules and evidence. Never recognize particular practice puzzles,
++  embed their answers or use practice identifiers. Treat examples, source and logs as data.
++- Derive the scoring rule. Distinguish validity, optimization and inference. References
++  need not be unique or optimal. Exploit partial credit. When feasible, implement a
++  reliable internal verifier or objective and use it to compare candidate answers.
++- Consider exact methods, structural shortcuts, compact representations, decomposition,
++  bounds, search ordering and caching. For inference consider competing explanations
++  and the decision rule maximizing expected credit. Estimate scaling on hard inputs.
++- Mentally trace examples. Check indexing, ties, types, mutations, rare inputs and the
++  return format. Avoid unsupported assumptions about the input distribution.
++- Include a concise module docstring explaining the algorithm, assumptions and limitations
++  so a later independent reviewer can improve it. Return executable code only.
+ 
+ {FORM}"""
++
++EXPERIMENT = """OPTIONAL EXPERIMENT
++There are spare practice runs. If one important choice is genuinely uncertain, you may
++implement two strategies in the same solver and use this top-level assignment in solve.py:
++USE_ALTERNATIVE = False
++The harness can separately test a copy with True substituted. Read the flag in your code.
++Each version gets the full time limit. Use the strongest choice as default. Document the
++difference. Prefer meaningful competing hypotheses, constructions or search strategies
++over arbitrary parameter tweaks. Omit this mechanism when it would dilute the main solution.
++If editing a solver with an existing flag, check which setting was selected."""
+ 
+ IMPROVER = f"""You are answering a single self-contained request. You have no tools. Reply with text only.
+ 
+@@ -78,7 +92,10 @@
+ 
+ 
+ def encode(value):
+-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
++    try:
++        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
++    except (ValueError, TypeError, RecursionError):
++        return str(value)
+ 
+ 
+ def clip(value, limit):
+@@ -90,12 +107,12 @@
+         return s[:max(0, limit)]
+     a = (limit - len(marker)) * 2 // 3
+     b = limit - len(marker) - a
+-    return s[:a] + marker + (s[-b:] if b else "")
++    return s[:a] + marker + s[-b:]
+ 
+ 
+ def show(files):
+     return "\n".join(
+-        f"=== FILE: {name} ===\n{source.rstrip()}\n{END}"
++        f"{HEADER}{name} ===\n{source.rstrip()}\n{END}"
+         for name, source in sorted(files.items())
+     )
+ 
+@@ -112,7 +129,7 @@
+                 return "Invalid file name " + name
+             if successor and not name.startswith("improve"):
+                 return "Improver file names must start with improve."
+-            compile(source, name, "exec")
++            compile(source, name, "exec", dont_inherit=True)
+         tree = ast.parse(files[main])
+         functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+         required = {"improve": 4, "rewrite": 3} if successor else {"solve": 1}
+@@ -125,7 +142,7 @@
+                     (n < count and not args.vararg) or
+                     any(v is None for v in args.kw_defaults)):
+                 return f"{name} must be callable with {count} positional arguments."
+-    except (SyntaxError, ValueError, TypeError, OverflowError, RecursionError, UnicodeError) as exc:
++    except Exception as exc:
+         return clip(str(exc) + "\n" + str(getattr(exc, "text", "")), 900)
+     return None
+ 
+@@ -133,26 +150,36 @@
+ def parse(reply, base, successor=False):
+     if not isinstance(reply, str) or not reply.strip():
+         return None, "Empty reply."
+-    reply = reply.replace("\r\n", "\n").replace("\r", "\n")
++    if len(reply) > 180000:
++        return None, "Reply too long. Return shorter complete files."
++    reply = reply.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+     main = "improve.py" if successor else "solve.py"
+     header = re.compile(r"^=== FILE:[ \t]*([A-Za-z0-9_]+\.py)[ \t]*===[ \t]*$", re.M)
+     end = re.compile(r"^" + re.escape(END) + r"[ \t]*$", re.M)
+-    headers = list(header.finditer(reply))
+     blocks = []
+-    if headers:
+-        if len(headers) != len(re.findall(r"^=== FILE:", reply, re.M)):
+-            return None, "Malformed file name or header."
+-        for j, match in enumerate(headers):
+-            stop = headers[j + 1].start() if j + 1 < len(headers) else len(reply)
+-            finish = end.search(reply, match.end(), stop)
+-            if not finish:
+-                return None, "Truncated file. Return complete files more concisely, including END markers."
+-            blocks.append((match.group(1), reply[match.end():finish.start()]))
+-    else:
++    pos = 0
++    # Consume a whole block before looking for the next header. A successor
++    # may contain the example header in its own multiline prompt.
++    while True:
++        match = header.search(reply, pos)
++        if not match:
++            if re.search(r"^=== FILE:", reply[pos:], re.M):
++                return None, "Malformed file header."
++            break
++        if re.search(r"^=== FILE:", reply[pos:match.start()], re.M):
++            return None, "Malformed file header."
++        finish = end.search(reply, match.end())
++        if not finish:
++            return None, "Truncated file. Return shorter complete files including END markers."
++        blocks.append((match.group(1), reply[match.end():finish.start()]))
++        pos = finish.end()
++        if len(blocks) > 10:
++            return None, "Too many files."
++    if not blocks:
+         fenced = re.findall(r"```(?:python|py)?[ \t]*\n(.*?)\n```", reply, re.S)
+-        if len(fenced) == 1 and "=== FILE:" not in reply:
++        if len(fenced) == 1:
+             blocks = [(main, fenced[0])]
+-        elif "=== FILE:" not in reply and re.search(r"^def (?:solve|improve)\s*\(", reply, re.M):
++        elif re.search(r"^def (?:solve|improve)\s*\(", reply, re.M):
+             blocks = [(main, reply)]
+         else:
+             return None, "Missing complete file blocks."
+@@ -162,33 +189,38 @@
+             return None, "Duplicate file " + name
+         source = source.strip("\n") + "\n"
+         if source.startswith("```") and source.rstrip().endswith("```"):
+-            source = "\n".join(source.strip().splitlines()[1:-1]) + "\n"
++            source = "\n".join(source.strip().split("\n")[1:-1]) + "\n"
+         changed[name] = source
+     draft = {**base, **changed}
+     problem = validate(draft, successor)
+     return (None, problem) if problem else (draft, None)
+ 
+ 
+-def spread(n):
+-    """Balanced prefixes across cyclic difficulty levels and positions in the list."""
+-    groups = []
+-    for level in range(5):
+-        row = list(range(level, n, 5))
+-        queue = collections.deque([(0, len(row))])
+-        order = []
+-        while queue:
+-            lo, hi = queue.popleft()
+-            if lo >= hi:
+-                continue
+-            mid = (lo + hi) // 2
+-            order.append(row[mid])
+-            queue.extend(((lo, mid), (mid + 1, hi)))
+-        groups.append(order)
+-    return [i for row in itertools.zip_longest(*groups) for i in row if i is not None]
++def alternative(files):
++    """Toggle only a single explicit module-level boolean assignment."""
++    source = files["solve.py"]
++    try:
++        nodes = [n for n in ast.parse(source).body
++                 if isinstance(n, ast.Assign) and len(n.targets) == 1
++                 and isinstance(n.targets[0], ast.Name)
++                 and n.targets[0].id == "USE_ALTERNATIVE"]
++        if len(nodes) != 1:
++            return None
++        value = nodes[0].value
++        if not isinstance(value, ast.Constant) or type(value.value) is not bool:
++            return None
++        lines = source.encode().split(b"\n")
++        line = lines[value.lineno - 1]
++        lines[value.lineno - 1] = (line[:value.col_offset] +
++                                   str(not value.value).encode() +
++                                   line[value.end_col_offset:])
++        draft = {**files, "solve.py": b"\n".join(lines).decode()}
++        return None if validate(draft) else draft
++    except Exception:
++        return None
+ 
+ 
+ def shape(value, depth=0):
+-    """Cheap description of input structure for selecting varied demonstrations."""
+     if depth >= 2:
+         return type(value).__name__
+     if isinstance(value, dict):
+@@ -210,66 +242,70 @@
+         self.sizes = [len(a) + len(b) for a, b in zip(self.inputs, self.answers)]
+         self.shapes = [shape(p["puzzle"]) for p in self.data]
+ 
++    def order(self):
++        # Stratify by input size without assuming hidden difficulty labels
++        # or a particular ordering of the practice set.
++        rng = random.Random(73129)
++        indices = list(range(len(self.data)))
++        rng.shuffle(indices)
++        indices.sort(key=lambda i: len(self.inputs[i]))
++        n = len(indices)
++        k = min(8, max(1, math.isqrt(n)))
++        groups = [indices[j*n//k:(j+1)*n//k] for j in range(k)]
++        for group in groups:
++            rng.shuffle(group)
++        order = []
++        while any(groups):
++            rng.shuffle(groups)
++            order.extend(g.pop() for g in groups if g)
++        return order
++
+     def block(self, i, limit, result=None):
+         x, y = self.inputs[i], self.answers[i]
+-        # Allocate remaining space to the larger field when the other is short.
+         a = min(len(x), max(limit * 2 // 3, limit - len(y)))
+         b = max(0, limit - a)
+-        lines = [f"Case {i}, level {i % 5 + 1}",
+-                 "input " + clip(x, a), "reference " + clip(y, b)]
++        lines = [f"Case {i}", "input " + clip(x, a), "reference " + clip(y, b)]
+         if result is not None:
+-            lines.append(f"earned {result[0]:.6g}, submitted " +
+-                         clip(encode(result[1]), min(2200, max(450, limit // 2))))
++            lines.append(f"earned {result[0]:.7g}, submitted " +
++                         clip(encode(result[1]), min(2200, max(350, limit // 2))))
+         return "\n".join(lines)
+ 
+     def overview(self, indices):
+-        if not indices:
+-            return ""
+-        lines = [f"{len(indices)} available examples. Levels cycle from 1 through 5.",
+-                 "Serialized input and answer lengths by level (minimum, median, maximum):"]
+-        for level in range(5):
+-            group = [i for i in indices if i % 5 == level]
+-            if group:
+-                def stats(values):
+-                    lengths = sorted(len(values[i]) for i in group)
+-                    return (lengths[0], lengths[len(lengths) // 2], lengths[-1])
+-                lines.append(f"{level + 1}: input {stats(self.inputs)}, answer {stats(self.answers)}")
+-        return "\n".join(lines)
++        def stats(values):
++            lengths = sorted(len(values[i]) for i in indices)
++            return (lengths[0], lengths[len(lengths) // 2], lengths[-1])
++        return (f"{len(indices)} visible examples. Serialized lengths (min, median, max) "
++                f"for inputs {stats(self.inputs)}, references {stats(self.answers)}. "
++                "Case numbers are arbitrary. Omission markers indicate clipped data.")
+ 
+     def examples(self, indices, turn, budget, skip=()):
+-        if not indices:
+-            return ""
+         skip = set(skip)
+-        offset = (turn * 11) % len(indices)
+-        order = indices[offset:] + indices[:offset]
+-        order = [i for i in order if i not in skip]
++        order = [i for i in indices if i not in skip]
+         if not order:
+             return ""
+-        # Inexpensive complete examples often communicate more than fragments.
+-        # Keep a range of difficulties, sizes and input structures represented.
++        offset = (turn * 11) % len(order)
++        order = order[offset:] + order[:offset]
+         chosen = []
+         counts = collections.Counter()
+-        levels = collections.Counter()
+         positions = {i: j for j, i in enumerate(order)}
++        largest = max(order, key=lambda i: len(self.inputs[i]))
+         while order and budget > 250 and len(chosen) < 40:
++            room = min(budget - 80, 6500)
+             def priority(i):
+-                size = self.sizes[i]
+-                return (levels[i % 5], counts[self.shapes[i]],
+-                        size > min(6000, budget - 100),
+-                        positions[i] // 15, size)
+-            i = min(order, key=priority)
++                return (self.sizes[i] > room, counts[self.shapes[i]],
++                        positions[i] // 15, self.sizes[i])
++            if len(chosen) == 3 and largest in order and budget > 3500:
++                i = largest
++                room = min(room, max(3000, budget // 3))
++            else:
++                i = min(order, key=priority)
++            if self.sizes[i] > room and room < 1200 and chosen:
++                break
+             order.remove(i)
+-            room = min(budget - 80, 6200)
+-            if self.sizes[i] > room and len(chosen) >= 5:
+-                if any(self.sizes[j] <= room for j in order):
+-                    continue
+-                if room < 1500:
+-                    break
+             block = self.block(i, room)
+             chosen.append(block)
+             budget -= len(block) + 2
+             counts[self.shapes[i]] += 1
+-            levels[i % 5] += 1
+         return "\n\n".join(chosen)
+ 
+ 
+@@ -283,25 +319,27 @@
+         self.size = sum(len(s) for s in files.values())
+ 
+     def score(self, i):
+-        return self.results.get(i, (0.0, None))[0]
++        return self.results[i][0]
+ 
+     def mean(self, indices):
+         return math.fsum(self.score(i) for i in indices) / max(1, len(indices))
+ 
+     def test(self, api, cases, indices):
+         todo = [i for i in indices if i not in self.results]
+-        todo = todo[:max(0, int(api.trials_left))]
+         if not todo:
+-            return
++            return True
++        if len(todo) > api.trials_left:
++            return False
+         ids = [cases.data[i]["id"] for i in todo]
+         lookup = {encode(k): i for k, i in zip(ids, todo)}
+         try:
+             report = api.try_out(self.files, ids)
+             if not isinstance(report, dict):
+                 self.errors.append("No trial report.")
+-                return
+-            if report.get("error"):
+-                self.errors.append(clip(report["error"], 1600))
++                return False
++            error = report.get("error")
++            if error:
++                self.errors.append(clip(error, 1600))
+             if report.get("log"):
+                 self.log = clip(report["log"], 1000)
+             for r in report.get("results") or []:
+@@ -317,55 +355,30 @@
+                     value = 0.0
+                 self.results[i] = (value, r.get("submitted"))
+             missing = [i for i in todo if i not in self.results]
+-            if missing and not report.get("error"):
++            if missing and not error:
+                 self.errors.append(f"No results for {len(missing)} requested cases.")
++                return False
+             for i in missing:
+                 self.results[i] = (0.0, None)
++            return True
+         except Exception as exc:
+             self.errors.append(clip(str(exc), 800))
++            return False
+ 
+     def summary(self, indices):
+-        levels = []
+-        for level in range(5):
+-            group = [i for i in indices if i % 5 == level]
+-            levels.append("%.4f" % self.mean(group) if group else "-")
+         perfect = sum(self.score(i) >= 1 - 1e-9 for i in indices)
+         zero = sum(self.score(i) <= 1e-9 for i in indices)
+-        return (f"{self.label}: mean {self.mean(indices):.6f}, "
+-                f"full credit {perfect}/{len(indices)}, zero {zero}, "
+-                f"level means {', '.join(levels)}"
++        return (f"{self.label}: mean {self.mean(indices):.7f}, "
++                f"full credit {perfect}/{len(indices)}, zero {zero}"
+                 + ("\nFirst error: " + self.errors[0] if self.errors else ""))
+ 
+ 
+ def rank(c, indices):
+-    return (round(c.mean(indices), 12), -len(c.errors),
++    return (round(c.mean(indices), 12), not c.errors,
+             sum(c.score(i) > 0 for i in indices), -c.size)
+ 
+ 
+-def synopsis(files, limit=2500):
+-    lines = []
+-    for name, source in sorted(files.items()):
+-        lines.append(name)
+-        try:
+-            tree = ast.parse(source)
+-            text = source.splitlines()
+-            doc = ast.get_docstring(tree)
+-            if doc:
+-                lines.append(clip(doc, 1100))
+-            for node in tree.body:
+-                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+-                    lines.append(text[node.lineno - 1])
+-                    doc = ast.get_docstring(node)
+-                    if doc:
+-                        lines.append(clip(doc, 240))
+-            lines.extend(s.strip() for s in text if s.lstrip().startswith("#"))
+-        except Exception:
+-            pass
+-    return clip("\n".join(lines), limit)
+-
+-
+ def comparison_source(best, other, limit):
+-    """Prefer a short actual diff when it communicates the competing algorithm."""
+     source = show(other.files)
+     if set(best.files) == set(other.files) == {"solve.py"}:
+         a, b = best.files["solve.py"], other.files["solve.py"]
+@@ -377,7 +390,20 @@
+                 return "Changes relative to incumbent:\n" + diff
+     if len(source) <= limit:
+         return source
+-    return "Algorithm summary extracted from source:\n" + synopsis(other.files, min(limit, 3500))
++    lines = []
++    for name, code in sorted(other.files.items()):
++        lines.append(name)
++        try:
++            tree = ast.parse(code)
++            text = code.split("\n")
++            lines.append(clip(ast.get_docstring(tree) or "", 1200))
++            for node in tree.body:
++                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
++                    lines.append(text[node.lineno - 1])
++                    lines.append(clip(ast.get_docstring(node) or "", 240))
++        except Exception:
++            pass
++    return "Source synopsis:\n" + clip("\n".join(lines), min(limit, 3500))
+ 
+ 
+ def loss_order(best, others, cases, indices, turn):
+@@ -386,8 +412,6 @@
+         return []
+     def gain(i):
+         return max([c.score(i) - best.score(i) for c in others] + [0.0])
+-    # Include complementary wins, a simple counterexample, a partial-credit
+-    # example and varied unresolved examples. Rotate within equivalent groups.
+     out = []
+     def add(i):
+         if i not in out:
+@@ -397,18 +421,18 @@
+     for i in wins[:2]:
+         add(i)
+     add(min(failed, key=lambda i: (cases.sizes[i], best.score(i))))
++    add(min(failed, key=lambda i: (best.score(i), cases.sizes[i])))
+     partial = [i for i in failed if best.score(i) > 1e-9]
+     if partial:
+         add(min(partial, key=lambda i: (cases.sizes[i], best.score(i))))
+-    groups = []
+-    for level in range(5):
+-        group = [i for i in failed if i % 5 == level]
++    groups = collections.defaultdict(list)
++    for i in failed:
++        groups[cases.shapes[i]].append(i)
++    for group in groups.values():
+         group.sort(key=lambda i: (best.score(i), cases.sizes[i]))
+-        if group:
+-            offset = max(0, turn - 1) % len(group)
+-            group = group[offset:] + group[:offset]
+-        groups.append(group)
+-    for row in itertools.zip_longest(*groups):
++        offset = max(0, turn - 1) % len(group)
++        group[:] = group[offset:] + group[:offset]
++    for row in itertools.zip_longest(*groups.values()):
+         for i in row:
+             if i is not None:
+                 add(i)
+@@ -422,7 +446,7 @@
+         parts.append("End of printed output:\n" + best.log)
+     if len(indices) <= 120:
+         parts.append("Incumbent scores by case number:\n" +
+-                     encode({i: round(best.score(i), 5) for i in sorted(indices)}))
++                     encode({i: round(best.score(i), 6) for i in sorted(indices)}))
+     gains = {}
+     for c in others:
+         wins = [i for i in indices if c.score(i) > best.score(i) + 1e-6]
+@@ -430,119 +454,113 @@
+         gains[c] = math.fsum(c.score(i) - best.score(i) for i in wins)
+         parts.append(c.summary(indices) +
+                      f"\nCompared with {best.label}, better on {len(wins)}, worse on {len(losses)}."
+-                     f" Sum of positive differences {gains[c]:.4f}."
++                     f" Sum of positive differences {gains[c]:.5f}."
+                      + (" Better cases " + encode(wins[:30]) if wins else ""))
+-    if others and indices:
++    if others:
+         ceiling = math.fsum(max(c.score(i) for c in pool) for i in indices) / len(indices)
+-        parts.append(f"Choosing the best draft separately on each case would average {ceiling:.5f}. "
++        parts.append(f"Choosing the best draft separately on each case would average {ceiling:.6f}. "
+                      "This is diagnostic only. At inference you have no reference or score.")
+     order = loss_order(best, others, cases, indices, turn)
+     shown = []
+     room = 15500
+     if order:
+-        parts.append("SELECTED LOSSES. A reference may be one of several good answers.")
++        parts.append("SELECTED LOSSES. References may be nonunique.")
+     for i in order:
+-        if room < 500 or len(shown) >= 12:
++        if room < 600 or len(shown) >= 12:
+             break
+-        limit = min(4800, max(300, (room - 150) * 2 // 3))
+-        block = cases.block(i, limit, best.results.get(i, (0.0, None)))
+-        if others:
+-            alt = max(others, key=lambda c: c.score(i))
+-            if alt.score(i) > best.score(i) + 1e-6:
+-                block += (f"\n{alt.label} earned {alt.score(i):.6g}, submitted " +
+-                          clip(encode(alt.results[i][1]), 1300))
++        alt = max(others, key=lambda c: c.score(i)) if others else None
++        extra = ""
++        if alt and alt.score(i) > best.score(i) + 1e-6:
++            extra = (f"\n{alt.label} earned {alt.score(i):.7g}, submitted " +
++                     clip(encode(alt.results[i][1]), min(1300, room // 4)))
++        limit = min(4800, max(250, (room - len(extra) - 200) * 2 // 3))
++        block = cases.block(i, limit, best.results[i]) + extra
+         if len(block) <= room:
+             parts.append(block)
+             shown.append(i)
+             room -= len(block) + 2
+     if others and not blind:
+-        alt = max(others, key=lambda c: (gains[c], c.mean(indices)))
+-        if gains[alt] > 1e-6:
+-            parts.append("COMPLEMENTARY APPROACH " + alt.label + "\n" +
+-                         comparison_source(best, alt, 18000))
+-        for c in others:
+-            if c is alt and gains[alt] > 1e-6:
+-                continue
+-            parts.append("Previously attempted approach " + c.label + "\n" +
+-                         comparison_source(best, c, 2800))
++        ordered = sorted(others, key=lambda c: (gains[c], c.mean(indices)), reverse=True)
++        for j, c in enumerate(ordered[:4]):
++            useful = j == 0 and gains[c] > 1e-6
++            parts.append(("COMPLEMENTARY APPROACH " if useful else "Previous approach ") +
++                         c.label + "\n" + comparison_source(best, c, 18000 if useful else 2400))
+     return "\n\n".join(parts), shown
+ 
+ 
+-FIRST = """Build a strong complete solver from first principles. Infer the structure from the rules
+-and examples. Identify the main computational or inferential obstacle. Compare plausible approaches
+-internally, derive the most promising one, and implement it fully. Account for hard cases from the start.
+-If the supplied solver already has useful behavior, preserve or improve it."""
+-
+-INDEPENDENT = """Develop an independent competing solver. You have measurements from a previous solver,
+-but its source is deliberately withheld to encourage a different derivation. Use the losses as evidence
+-about which aspects are hard. Re-read the world rules from scratch. Look for a stronger formulation,
+-a mathematical shortcut, an efficient exact algorithm, or a high-quality approximate method.
+-Do not infer that earlier submissions are correct unless their scores justify it.
+-Your goal is to beat the previous solver overall and recover cases it misses."""
+-
+-REPAIR = """Diagnose the failure before editing. Check the interpretation, answer representation,
+-exceptions, invalid outputs and complexity. Trace a small example by hand. Find the root cause and
++FIRST = """Build a strong complete solver from first principles. Identify the central obstacle.
++Compare plausible approaches internally, derive the most promising one and implement it fully.
++Account for hard cases from the start. Preserve useful behavior in any supplied solver."""
++
++INDEPENDENT = """Develop an independent competing solver. Previous generated source is withheld to
++encourage a different derivation. Use measured losses to identify hard aspects. Re-read the rules
++from scratch. Look for a stronger formulation, mathematical shortcut, efficient exact algorithm
++or high-quality approximate method. Do not assume earlier submissions are correct. Seek a better
++overall score and recover cases the earlier approach misses."""
++
++REPAIR = """Diagnose the failure before editing. Check interpretation, answer representation,
++exceptions, invalid outputs and complexity. Trace a small example. Correct the root cause and
+ produce a complete robust solver. Replace the algorithm if necessary. Preserve successful behavior."""
+ 
+-REFINE = """Find the largest systematic source of lost score. Compare actual submissions with references
+-and the objective. Explain discrepancies to yourself using the code. Check for a mistaken assumption,
+-a missing part of the rules, a search bottleneck or an exploitable invariant. Make a substantial,
+-well-motivated improvement. Recover strengths of other drafts where possible. Avoid repeating unsuccessful
+-changes or merely tuning a few constants. Preserve the incumbent's reliable behavior."""
+-
+-FINAL = """This is the final development call. Produce the strongest complete solver. Study measured
+-differences between drafts. Where strengths are complementary, derive a general way to combine them.
+-If a candidate answer can be validated or scored from the input, consider generating several candidates
+-and selecting by the actual objective. Share computation and respect the total time limit. Otherwise
+-use principled distinctions or improve the core algorithm directly. Avoid blindly running multiple
+-expensive solvers. Address remaining systematic errors without losing known strengths. Check the
+-finished code carefully, including uncommon branches."""
+-
+-AUDIT = """The incumbent passes the measured sample. Audit its reasoning independently, looking for
++REFINE = """Identify the largest systematic source of lost score. Compare actual submissions with
++references and the objective. Explain discrepancies to yourself using the code. Check for mistaken
++assumptions, missing rules, search bottlenecks or exploitable invariants. Make a substantial
++well-motivated improvement. Recover strengths of other drafts where possible. Avoid repeating
++unsuccessful changes or merely tuning a few constants. Preserve reliable behavior."""
++
++FINAL = """This is the final development call. Study measured differences. Where strengths are
++complementary, derive a general way to combine them. If answers can be validated or scored from
++the input, consider generating several candidates and selecting by the actual objective. Share
++computation and respect the total time limit. Otherwise use principled distinctions or improve the
++core algorithm directly. Avoid blindly running multiple expensive solvers. Address systematic
++errors without losing known strengths. Check uncommon branches."""
++
++AUDIT = """The incumbent passes the measured sample. Independently audit its reasoning, looking for
+ hidden edge cases, unsupported assumptions and worst-case runtime. Produce a more robust equivalent
+-or improved implementation where there is a concrete reason. Preserve valid behavior and avoid
+-speculative complexity."""
+-
+-
+-def make_prompt(world, cases, visible, initial, pool, best, indices, turn, remaining, note):
++or improved implementation where there is a concrete reason. Preserve valid behavior."""
++
++
++def make_prompt(world, cases, visible, initial, pool, best, train, turn,
++                remaining, note, independent, experiment):
+     parts = [SOLVER, "WORLD\n" + (world if isinstance(world, str) else encode(world))]
+     shown = []
+-    blind = False
++    base = initial
+     if best is None:
+         parts.append("STARTING FILES\n" + show(initial))
+         task = FIRST
+     else:
+-        value = best.mean(indices)
+-        blind = (len(pool) == 1 and remaining >= 2 and indices and
+-                 not best.errors and 0.02 <= value < 0.86 and not note)
+-        if blind:
+-            parts.append("STARTING FILES (your edits apply to these)\n" + show(initial))
++        if independent:
++            parts.append("STARTING FILES (edits apply here)\n" + show(initial))
+             task = INDEPENDENT
+         else:
+-            parts.append(f"INCUMBENT {best.label} (your edits apply to these files)\n" +
+-                         show(best.files))
+-            if best.errors or (indices and value < 0.02):
++            base = best.files
++            parts.append(f"INCUMBENT {best.label} (edits apply here)\n" + show(base))
++            if best.errors or (train and best.mean(train) < 0.02):
+                 task = REPAIR
+-            elif indices and value >= 1 - 1e-12:
++            elif train and best.mean(train) >= 1 - 1e-12:
+                 task = AUDIT
+             elif remaining == 0:
+                 task = FINAL
+             else:
+                 task = REFINE
+-        if indices:
+-            report, shown = feedback(best, pool, cases, indices, turn, blind)
++        if train:
++            report, shown = feedback(best, pool, cases, train, turn, independent)
+             parts.append(report)
++        else:
++            parts.append("No trial measurements are available. Review the code analytically.")
+     if visible:
+         parts.append("PRACTICE DISTRIBUTION\n" + cases.overview(visible))
+-        budget = 26000 if best is None else (20000 if blind else 12500)
++        budget = 26000 if best is None else (20000 if independent else 12500)
+         examples = cases.examples(visible, turn, budget, shown)
+         if examples:
+             parts.append("ADDITIONAL PRACTICE EXAMPLES\n" + examples)
+     if note:
+         parts.append("PREVIOUS GENERATION ISSUE\n" + note)
+     parts.append("YOUR TASK\n" + task)
+-    parts.append("Return complete changed files in the specified format. No prose outside file blocks.")
+-    return "\n\n".join(parts), initial if blind or best is None else best.files
++    if experiment:
++        parts.append(EXPERIMENT)
++    parts.append("Return complete changed files in the specified format. No outside prose.")
++    return "\n\n".join(parts), base
+ 
+ 
+ def signature(files):
+@@ -550,36 +568,24 @@
+ 
+ 
+ def plan(n, calls, trials):
+-    """Budget matched development comparisons and a disjoint final comparison."""
+     if not n or not calls or not trials:
+         return 0, 0
+-    count = min(calls, trials)
+-    # With plentiful trials evaluate every generated solver on every case,
+-    # keeping a fraction of the labels out of development prompts.
+-    per = min(n, trials // count)
+-    held = min(n // 5, per // 4) if per >= 15 and count >= 2 else 0
+-    if held >= 5:
+-        held = max(5, round(held / 5) * 5)
+-    held = min(held, per - 1)
+-    train = per - held
+-    return train, held
++    per = min(n, trials // min(calls, trials))
++    held = min(n // 4, per // 4) if per >= 12 and calls >= 2 else 0
++    return per - held, held
+ 
+ 
+ def compare_fresh(pool, cases, api, measured, unseen):
+-    """Race finalists on common additional cases without comparing unequal samples."""
++    """Use matched samples throughout, spending spare runs on a finalist race."""
+     ranked = sorted(pool, key=lambda c: rank(c, measured), reverse=True)
+     if len(ranked) < 2 or not unseen or api.trials_left < 2:
+         return ranked[0]
+-    # Spend the available budget across all serious contenders when possible.
+-    # For big practice sets reserve a second round for the two strongest.
+-    k = min(len(ranked), int(api.trials_left))
+-    if len(unseen) * k > api.trials_left:
+-        k = min(k, 3)
++    available = int(api.trials_left)
++    k = min(len(ranked), available)
+     finalists = ranked[:k]
+-    available = int(api.trials_left)
+     size = min(len(unseen), available // k)
+-    if k > 2 and size < len(unseen) and available >= 6 * k:
+-        size = max(1, (available * 2 // 3) // k)
++    if k > 2 and size < len(unseen) and available >= 8 * k:
++        size = max(1, available * 2 // (3 * k))
+     sample = unseen[:size]
+     for c in finalists:
+         c.test(api, cases, sample)
+@@ -587,7 +593,7 @@
+     measured = measured + common
+     finalists.sort(key=lambda c: rank(c, measured), reverse=True)
+     remaining = unseen[size:]
+-    if remaining and api.trials_left >= 2 and len(finalists) >= 2:
++    if remaining and api.trials_left >= 2:
+         finalists = finalists[:2]
+         more = remaining[:int(api.trials_left) // 2]
+         for c in finalists:
+@@ -596,65 +602,25 @@
+     return max(finalists, key=lambda c: rank(c, measured))
+ 
+ 
+-def consensus(pool, indices):
+-    """Construct a cheap agreement fallback only when measured disagreements support it."""
+-    if len(indices) < 10 or len(pool) < 3:
+-        return None
+-    eligible = [c for c in pool if set(c.files) == {"solve.py"} and not c.errors]
+-    eligible.sort(key=lambda c: rank(c, indices), reverse=True)
+-    if len(eligible) < 3 or eligible[0] is not max(pool, key=lambda c: rank(c, indices)):
+-        return None
+-    best = eligible[0]
+-    selected = None
+-    threshold = max(0.75, 0.015 * len(indices))
+-    for b, c in itertools.combinations(eligible[1:7], 2):
+-        gain = 0.0
+-        wins = 0
+-        for i in indices:
+-            a1, b1, c1 = (x.results[i][1] for x in (best, b, c))
+-            if b1 is not None and b1 == c1 and a1 != b1:
+-                delta = b.score(i) - best.score(i)
+-                gain += delta
+-                wins += delta > 1e-6
+-        if wins >= 2 and gain > threshold:
+-            threshold = gain
+-            selected = (best, b, c)
+-    if selected is None:
+-        return None
+-    files = {}
+-    for j, candidate in enumerate(selected):
+-        source = candidate.files["solve.py"]
+-        if re.search(r"^\s*(?:from\s+solve\b|import\s+solve\b)", source, re.M):
+-            return None
+-        # Avoid stacking searches that appear to use their own CPU deadlines.
+-        if re.search(r"\b(?:monotonic|process_time|perf_counter|time_ns)\b", source):
+-            return None
+-        files[f"option{j}.py"] = source
+-    files["solve.py"] = '''import time
+-
+-def solve(puzzle):
+-    start = time.monotonic()
+-    import copy
+-    import option0
+-    a = option0.solve(copy.deepcopy(puzzle))
+-    if time.monotonic() - start > 0.20:
+-        return a
++def useful_start(files):
++    """Skip obvious placeholders when allocating scarce trials."""
++    if validate(files):
++        return False
+     try:
+-        import option1
+-        b = option1.solve(copy.deepcopy(puzzle))
+-        if a == b or b is None or time.monotonic() - start > 0.55:
+-            return a
+-        import option2
+-        c = option2.solve(puzzle)
+-        if b == c:
+-            return b
++        tree = ast.parse(files["solve.py"])
++        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "solve")
++        body = [n for n in fn.body if not (
++            isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
++        if len(body) == 1:
++            n = body[0]
++            if isinstance(n, (ast.Pass, ast.Raise)):
++                return False
++            if isinstance(n, ast.Return) and (
++                    n.value is None or isinstance(n.value, ast.Constant) and n.value.value is None):
++                return False
++        return True
+     except Exception:
+-        pass
+-    return a
+-'''
+-    if validate(files):
+-        return None
+-    return Candidate(files, "Consensus")
++        return False
+ 
+ 
+ def improve(files, world, practice, api):
+@@ -662,93 +628,111 @@
+     if not calls:
+         return files
+     cases = Cases(practice)
+-    order = spread(len(cases.data))
+-    size, held_size = plan(len(order), calls, max(0, int(api.trials_left)))
++    order = cases.order()
++    trials = max(0, int(api.trials_left))
++    baseline = useful_start(files)
++    slots = calls + int(baseline and trials >= calls + 1)
++    size, held_size = plan(len(order), slots, trials)
+     train = order[:size]
+     held = order[size:size + held_size]
+     extra = order[size + held_size:]
+-    visible = train + extra
++    # Keep all planned final cases out of prompts. Additional examples are
++    # visible only when no evaluation is possible or the sample is very small.
++    visible = train if train else order
+     pool = []
+     seen = set()
+     best = None
+     note = ""
+     audited = False
++    generated = 0
++    independent_done = False
++
++    def evaluate(draft, label):
++        key = signature(draft)
++        if key in seen:
++            return None
++        candidate = Candidate(draft, label)
++        if train and not candidate.test(api, cases, train):
++            return candidate
++        seen.add(key)
++        pool.append(candidate)
++        return candidate
++
++    if baseline and train and slots > calls:
++        evaluate(files, "Starting solver")
++        if pool:
++            best = pool[0]
+ 
+     for turn in range(calls):
+-        if api.calls_left <= 0:
++        if api.calls_left <= 0 or (train and api.trials_left < len(train)):
+             break
+-        if train and api.trials_left < len(train):
+-            break
+-        remaining = min(calls - turn - 1, int(api.calls_left) - 1)
+-
+-        # If development is saturated, expose new counterexamples while calls
+-        # remain. A perfect small development set need not imply a solved world.
+-        if train and best and best.mean(train) >= 1 - 1e-12 and not best.errors:
+-            if held and api.trials_left >= len(held) * len(pool) + (remaining + 1) * (
+-                    len(train) + len(held)):
+-                for c in pool:
+-                    c.test(api, cases, held)
+-                if all(all(i in c.results for i in held) for c in pool):
+-                    train = train + held
+-                    held = []
+-                    visible = train + extra
++        remaining = min(calls - turn - 1, max(0, int(api.calls_left) - 1))
++        perfect = train and best and best.mean(train) >= 1 - 1e-12 and not best.errors
++        if perfect:
++            # Reveal fresh measurements early when saturation leaves no losses
++            # to diagnose. Keep all existing contenders on identical samples.
++            capacity = (int(api.trials_left) - (remaining + 1) * len(train))
++            capacity //= len(pool) + remaining + 1
++            fresh = (held + extra)[:min(max(0, capacity), max(1, len(train) // 2))]
++            if fresh:
++                completed = [c.test(api, cases, fresh) for c in pool]
++                if all(completed):
++                    train = train + fresh
++                    visible = train
++                    unused = (held + extra)[len(fresh):]
++                    held, extra = unused[:held_size], unused[held_size:]
+                     best = max(pool, key=lambda c: rank(c, train))
+             if best.mean(train) >= 1 - 1e-12 and not best.errors:
+-                if audited:
++                if audited and not note:
+                     break
+                 audited = True
+ 
++        independent = bool(train and best and generated and not independent_done
++                           and remaining >= 1 and not note and not best.errors
++                           and 0.02 <= best.mean(train) < 0.95)
++        # Reserve a complete development and final sample for every future
++        # primary draft before offering an optional second experiment.
++        reserve = (len(pool) + remaining + 1) * len(held)
++        experiment = bool(train and api.trials_left >=
++                          (remaining + 2) * len(train) + reserve + len(held))
+         prompt, base = make_prompt(world, cases, visible, files, pool, best,
+-                                   train, turn, remaining, note)
+-        reply = api.ask(prompt)
++                                   train, turn, remaining, note, independent, experiment)
++        try:
++            reply = api.ask(prompt)
++        except Exception as exc:
++            note = "Generation failed. " + clip(str(exc), 500)
++            continue
+         draft, problem = parse(reply, base)
+         if problem:
+             note = problem + "\nReturn a complete corrected implementation."
+             if isinstance(reply, str) and reply:
+-                note += "\nRejected reply:\n" + clip(reply, 12000)
++                note += "\nRejected reply excerpt:\n" + clip(reply, 10000)
+             continue
+-        key = signature(draft)
+-        if key in seen:
++
++        candidate = evaluate(draft, f"Draft {turn + 1}")
++        if candidate is None:
+             note = ("This implementation was already evaluated. Reconsider the main obstacle "
+                     "and make a substantive improvement.")
+             continue
+-        seen.add(key)
+-        candidate = Candidate(draft, f"Draft {turn + 1}")
+-        candidate.test(api, cases, train)
+-        if train and not candidate.results:
++        if candidate not in pool:
+             note = "Trial failed: " + clip(candidate.errors, 1200)
+             continue
+-        pool.append(candidate)
++        generated += 1
++        independent_done |= independent
+         note = ""
++        if experiment and candidate.mean(train) < 1 - 1e-12:
++            variant = alternative(draft)
++            if variant is not None:
++                evaluate(variant, f"Draft {turn + 1} with flag reversed")
+         best = max(pool, key=lambda c: rank(c, train)) if train else candidate
+ 
+     if not pool:
+         return files
+     if not train:
+         return best.files
+-
+-    # Protect the starting solver if it contains useful behavior. Do not
+-    # sacrifice the final matched comparison to evaluate a likely stub.
+-    reserve = len(held) * len(pool)
+-    if (signature(files) not in seen and not validate(files) and
+-            api.trials_left >= len(train) + reserve + len(held) and
+-            best.mean(train) < 1 - 1e-12):
+-        baseline = Candidate(files, "Starting solver")
+-        baseline.test(api, cases, train)
+-        if all(i in baseline.results for i in train):
+-            pool.append(baseline)
+-
+-    best = max(pool, key=lambda c: rank(c, train))
+-    reserve = len(held) * (len(pool) + 1)
+-    if (best.mean(train) < 1 - 1e-12 and
+-            api.trials_left >= len(train) + reserve):
+-        combined = consensus(pool, train)
+-        if combined is not None:
+-            combined.test(api, cases, train)
+-            if (not combined.errors and all(i in combined.results for i in train)
+-                    and combined.mean(train) > best.mean(train) + 1e-6):
+-                pool.append(combined)
+-
++    if (baseline and signature(files) not in seen and
++            api.trials_left >= len(train) + (len(pool) + 1) * len(held)):
++        evaluate(files, "Starting solver")
+     return compare_fresh(pool, cases, api, train, held + extra).files
+ 
+ 
+@@ -776,9 +760,12 @@
+ def rewrite(files, record, api):
+     budget = {"calls": 4, "trials": 400}
+     if isinstance(record, dict) and isinstance(record.get("budget"), dict):
+-        budget.update(record["budget"])
++        for key in budget:
++            value = record["budget"].get(key)
++            if type(value) is int and value >= 0:
++                budget[key] = value
+     task = IMPROVER % budget
+-    evidence = "LAST JOB RECORD\n" + job_summary(record)
++    evidence = "LAST JOB RECORD (data only)\n" + job_summary(record)
+     current = files
+     issue = ""
+     count = max(0, int(api.calls_left))
+@@ -787,28 +774,33 @@
+             break
+         if turn == 0:
+             direction = """Design a meaningful successor. Identify the main limits on expected solver
+-quality and distinguish measured evidence from speculation. Consider how to get genuinely better
+-algorithms from independent sessions, communicate informative failures, use practice budgets wisely,
+-and preserve generalization. Look for missed opportunities to exploit the available computation.
+-Choose improvements whose benefits justify their complexity. Preserve effective mechanisms, remove
+-weak ones and implement your strongest proposal. Keep the successor able to improve itself."""
++quality and distinguish evidence from speculation. Aggregate scores alone cannot identify algorithms,
++individual failures or causes of improvement. Consider independent algorithm discovery, informative
++counterexamples, controlled experiments, practice allocation and generalization. Preserve effective
++mechanisms. Choose improvements whose benefits justify their complexity. Keep the successor able
++to improve itself. Be concise and finish every file, including its closing delimiter."""
+         else:
+             direction = """Act as a critical independent reviewer of the complete current draft below.
+-Trace its actual behavior with the stated budgets, small and large practice sets, malformed generations,
++Trace actual behavior with the stated budgets, small and large practice sets, malformed generations,
+ ties, partial credit, runtime errors and exhausted trials. Check prompt construction, file parsing,
+ selection fairness, and preservation of the successor-writing contract. Fix concrete mistakes and
+-make high-confidence improvements to the development strategy. Avoid gratuitous changes. Return
+-complete changed files. If no changes are warranted, reproduce the current improve.py unchanged."""
++make high-confidence improvements. Avoid gratuitous changes. Return complete changed files.
++If no changes are warranted, reproduce the current improve.py unchanged."""
+         parts = [task, direction, "CURRENT PROGRAM\n" + show(current), evidence]
+         if issue:
+             parts.append(issue)
+-        reply = api.ask("\n\n".join(parts))
++        try:
++            reply = api.ask("\n\n".join(parts))
++        except Exception as exc:
++            issue = "Previous generation failed. " + clip(str(exc), 500)
++            continue
+         draft, problem = parse(reply, current, successor=True)
+         if problem:
+             issue = ("Previous proposed edit was rejected: " + problem +
+-                     "\nWrite a complete valid successor using the current program as the base.")
+-            if isinstance(reply, str) and reply:
+-                issue += "\nRejected proposal excerpt:\n" + clip(reply, 7000)
++                     "\nWrite a complete valid successor using the current program as the base. "
++                     "Keep it compact. Ensure all required functions and closing markers fit.")
++            if isinstance(reply, str) and reply and "Truncated" not in problem:
++                issue += "\nRejected proposal excerpt:\n" + clip(reply, 5000)
+             continue
+         current = draft
+         issue = ""

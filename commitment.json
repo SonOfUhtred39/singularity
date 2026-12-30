@@ -1,0 +1,10 @@
+{
+  "sha256_of_seed": {
+    "practice": "7ea8e16548e3e097c8bbe5df83e8939aaa63a876538add8f48159c5c1a42b218",
+    "selection": "0802383a4d97ba7fae79b339bb1582aec72ac6dbc314a84c7d8597c1e6a35c42",
+    "transfer": "2bec168e7a9fcd965b2837842055f6023b0a03a3f4605bcd82ca3a1d88a357f6",
+    "sealed": "0501445103b941460e8ab2dedc8b338e04fd3aedb3e05da05345bf8d6d3cb2e2"
+  },
+  "sha256_of_sealed_types_py": "7b0dca1486f5e04d3772a9f9d89298cfaddefe62a4c3b8594b304c9f0ba044db",
+  "sha256_of_rules_py": "cf06f6b53577098169956be926b174e73d9d597aca746e311f739ee6930bc669"
+}

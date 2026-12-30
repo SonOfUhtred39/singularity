@@ -1,0 +1,309 @@
+--- gen1/improve.py
++++ gen2/improve.py
+@@ -2,13 +2,15 @@
+ 
+ improve() builds a solver for a world: two independent drafts, then refinements of the best one. Every refinement
+ sees scores, failures with processor time and tracebacks, the notes and rival drafts of earlier sessions, and the
+-output of experiments (explore.py) that earlier sessions asked for.
++output of experiments (explore.py) that earlier sessions asked for. An experiment may also write tuned.py, a module
++of settled switches, fitted constants or tables; it joins the solver if that raises the score.
+ rewrite() writes the next improver: draft, smoke test with a fake api, review. Only a version that runs is returned.
+ """
+ 
+ import json
+ import os
+ import re
++import signal
+ import subprocess
+ import sys
+ import tempfile
+@@ -19,8 +21,11 @@
+ FAILED_CHARS = 30000
+ RIVAL_CHARS = 40000  # room for the source of a rival draft
+ BROKEN_CHARS = 40000  # room for a reply that could not be used
+-EXPLORE_SECONDS = 45
++EXPLORE_SECONDS = 90
+ LOCAL_SECONDS = 400  # own time for experiments and diagnosis, of the 10 minutes
++TUNED = "tuned.py"  # what an experiment may write for the solver
++TUNED_BYTES = 60000
++TUNED_SHOWN = 8000  # characters of it printed in a request
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -48,24 +53,45 @@
+ - New puzzles may contain cases the practice puzzles lack. Handle them in the most plausible way.
+ - If answers can be checked or valued by a rule, code that rule and have the solver verify its own answer.
+ - Prefer exact and efficient algorithms. Where search is needed, keep the best answer so far and return it at
+-  about 1.5 seconds of processor time. Catch exceptions and return a well-formed best guess: where partial
+-  credit exists, any plausible answer beats none.
++  about 1.5 seconds of processor time, counted from a clock reading taken on entry to solve(). Catch exceptions and
++  return a well-formed best guess: where partial credit exists, any plausible answer beats none.
+ 
+ {FORM}
+ """
+ 
+-EXPLORE = f"""
++EXPLORE_BASICS = f"""
+ You cannot run anything yourself, but you may add a file explore.py. It is not part of the solver. It is run
+-once, for at most {EXPLORE_SECONDS} seconds, next to your solver files (so `from solve import solve` works) and to
+-practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}. The next session, which improves on
+-your work, sees the first and last few thousand characters it prints. Use it to settle what you are unsure of:
+-test rival hypotheses over all practice puzzles, print the counterexamples, compare parameters.
++once, for at most {EXPLORE_SECONDS} seconds on 2 cores, next to your solver files (so `from solve import solve` works)
++and to practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}.
++
++explore.py may improve your solver by itself: if it writes a file {TUNED} (a Python module, at most
++{TUNED_BYTES // 1000} KB) into the current directory, your solver is tried again with that file added, and the file
++is kept if the score rises. So where you are unsure of a rule, do not just guess: put the rival readings behind
++switches in solve.py, let explore.py compare the combinations over all practice puzzles, and write the winner to
++{TUNED}. The same works for fitted constants and precomputed tables. Rules for this:
++- solve.py must work without it: `try: import tuned` and defaults of your own otherwise.
++- If the draft you start from already has a {TUNED}, it stays in place. When you change what its names mean, send a
++  new {TUNED} along with solve.py, or use new names.
++- Few switches with a clear meaning generalise, many free parameters do not. Never write practice answers into it.
++- Write a first version early and overwrite it when something better is found, since the time may run out. Bound the
++  time of each trial, and catch exceptions, so that one bad case does not end the experiment.
++- explore.py calls solve() many times in one process, where the clocks run on from call to call. Measure time from the
++  entry to solve(), never from import or from zero, and keep no state between calls. A solver that searches until its
++  deadline uses up the {EXPLORE_SECONDS} seconds on a few dozen puzzles: make the time limit a module variable that
++  explore.py can lower, or test the rules directly, without the search.
++"""
++
++EXPLORE = EXPLORE_BASICS + """
++The next session, which improves on your work, sees the first and last few thousand characters explore.py prints.
++Use that too to settle what you are unsure of: test rival hypotheses over all practice puzzles, print the
++counterexamples compactly, compare parameters.
+ Before the first file, write a few lines of notes for that session: the rules you are sure of, those you guess, and
+ what to try next. It remembers nothing else. Always send a solver too, not the experiment alone.
+ """
+ 
+-LAST = """
+-This is the last session: no experiments follow, so do not write explore.py. Deliver the most reliable solver you can.
++LAST = EXPLORE_BASICS + f"""
++This is the last session: nobody will read what an experiment prints, so send explore.py only if it writes {TUNED}.
++Deliver the most reliable solver you can.
+ """
+ 
+ SECOND_VIEW = """
+@@ -109,7 +135,8 @@
+ def improve(files, world, practice, api):
+     if not practice:
+         return files
+-    size = min(len(practice), max(1, api.trials_left // max(1, api.calls_left)))
++    # two try-outs per call: the draft, and the draft with what its experiment tuned
++    size = min(len(practice), max(1, api.trials_left // max(1, 2 * api.calls_left)))
+     tested = practice[:size]
+     request, shown = build_request(files, world, practice)
+     drafts, clock = [], [0.0]
+@@ -137,10 +164,13 @@
+                 prompt += describe(best, drafts, tested, shown, clock)
+             except Exception:  # the plain facts will do
+                 prompt += (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1. "
+-                           "Write a better version of it. The draft:\n" + show(best["files"]))
++                           "Write a better version of it. The draft:\n" + show_draft(best["files"]))
+         prompt += describe_broken(broken)
+         prompt += "\n" + (EXPLORE if api.calls_left > 1 else LAST)
+-        replies = [api.ask(prompt)]
++        try:
++            replies = [api.ask(prompt)]
++        except Exception:  # a failed call must not lose the drafts
++            replies = []
+     best = pick(drafts)
+     return best["files"] if best else files
+ 
+@@ -153,8 +183,7 @@
+     # drafts of the first round start from the original files, later ones from the best
+     start = base["files"] if base and base.get("described") else files
+     if explore and not changed and base and base.get("described"):  # an experiment alone still tells something
+-        if api.calls_left > 0:
+-            base["explored"] = clip(base["explored"] + "\n" + run_explore(start, explore, practice, clock), 16000)
++        experiment(base, explore, tested, practice, api, clock)
+         return "it held an experiment but no solver"
+     draft = {**start, **changed}
+     problem = check(changed) or check(draft)
+@@ -162,18 +191,47 @@
+         return problem
+     if api.trials_left < len(tested):
+         return "no trials left"
++    entry = {"number": len(drafts) + 1, "files": draft, **measure(draft, tested, api),
++             "notes": clip(reply.split("=== FILE:")[0].strip(), 4000), "explored": ""}
++    drafts.append(entry)
++    if explore:
++        experiment(entry, explore, tested, practice, api, clock)
++    return None
++
++
++def measure(draft, tested, api):
+     report = api.try_out(draft, [p["id"] for p in tested]) or {}
+     results = {r["id"]: r for r in report.get("results") or []}
+     scores = {p["id"]: float((results.get(p["id"]) or {}).get("score") or 0) for p in tested}
+-    entry = {
+-        "number": len(drafts) + 1, "files": draft, "scores": scores, "results": results,
+-        "score": sum(scores.values()) / len(tested), "error": report.get("error"), "log": report.get("log"),
+-        "notes": clip(reply.split("=== FILE:")[0].strip(), 4000), "explored": "",
+-    }
+-    drafts.append(entry)
+-    if explore and api.calls_left > 0:
+-        entry["explored"] = run_explore(draft, explore, practice, clock)
+-    return None
++    return {"scores": scores, "results": results, "score": sum(scores.values()) / len(tested),
++            "error": report.get("error"), "log": report.get("log")}
++
++
++def experiment(entry, explore, tested, practice, api, clock):
++    """Run the experiment of a draft. What it tuned joins the draft if that raises the score."""
++    if api.calls_left <= 0 and "tuned" not in explore:
++        return  # nobody would read it
++    printed, tuned = run_explore(entry["files"], explore, practice, clock)
++    entry["explored"] = clip((entry["explored"] + "\n" + printed).strip(), 16000)
++    if not tuned or tuned == entry["files"].get(TUNED):
++        return
++    draft = {**entry["files"], TUNED: tuned}
++    problem = check(draft)
++    if not problem and api.trials_left < len(tested) * (1 + max(0, api.calls_left)):
++        problem = "no trials to spare for it"
++    if problem:
++        entry["explored"] += f"\n[It wrote {TUNED}, which was not used: {problem}]"
++        return
++    found = measure(draft, tested, api)
++    verdict = f"[It wrote {TUNED}. With it the draft scored {found['score']:.3f}, without it {entry['score']:.3f}. "
++    if found["score"] > entry["score"] + 1e-6:
++        entry.update(found, files=draft)
++        verdict += "It was kept.]"
++    else:
++        verdict += "It was dropped. It read:]\n" + quote(clip(tuned, 1500))
++        if found["error"]:
++            verdict += f"\n[First error with it: {clip(str(found['error']), 1500)}]"
++    entry["explored"] += "\n" + verdict
+ 
+ 
+ def pick(drafts):
+@@ -200,11 +258,17 @@
+             f"answer: {clip(json.dumps(p['answer']), 6000)}")
+ 
+ 
++def show_draft(files):
++    """The files of a draft, with a long table of tuned values cut short."""
++    return show({name: clip(text, TUNED_SHOWN) if name == TUNED else text for name, text in files.items()})
++
++
+ def describe(best, drafts, tested, shown, clock):
+     scores = best["scores"]
+     parts = [f"\n\nTHE BEST DRAFT SO FAR (draft {best['number']}) scored {best['score']:.3f} out of 1 on "
+              f"{len(tested)} practice puzzles. Write a better version of it. Find the cause behind the failures rather "
+-             "than patching single cases, and start over if its approach is wrong. The draft:", show(best["files"])]
++             "than patching single cases, and start over if its approach is wrong. The draft:",
++             show_draft(best["files"])]
+     if best["notes"]:
+         parts.append("Notes of its author, which may be mistaken:\n" + best["notes"])
+     if best["error"]:
+@@ -247,7 +311,7 @@
+             parts.append(f"Its first error: {clip(str(d['error']), 1500)}")
+         if d["notes"]:
+             parts.append("Notes of its author:\n" + d["notes"])
+-        source = show(d["files"])
++        source = show_draft(d["files"])
+         if gained and len(source) <= room:
+             room -= len(source)
+             parts.append("Its source, for ideas worth taking over:\n" + quote(source))
+@@ -301,8 +365,10 @@
+ """
+ 
+ 
+-def run_local(files, code, seconds, args=()):
+-    """Run code in a fresh process next to these files. Returns what it printed, errors included."""
++def run_local(files, code, seconds, collect=None):
++    """Run code in a fresh process next to these files. Returns what it printed, errors included.
++
++    The files named in the dict collect are read back into it afterwards, if they exist."""
+     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+         for name, text in files.items():
+             with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+@@ -310,27 +376,48 @@
+         path = os.path.join(folder, "printed.txt")
+         ending = ""
+         with open(path, "wb") as out:
++            proc = subprocess.Popen([sys.executable, "-u", "-c", code], cwd=folder, stdin=subprocess.DEVNULL,
++                                    stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+             try:
+-                done = subprocess.run([sys.executable, "-u", "-c", code, *args], cwd=folder, stdin=subprocess.DEVNULL,
+-                                      stdout=out, stderr=subprocess.STDOUT, timeout=seconds)
+-                if done.returncode:
+-                    ending = f"\n[ended with exit code {done.returncode}]"
++                if proc.wait(timeout=seconds):
++                    ending = f"\n[ended with exit code {proc.returncode}]"
+             except subprocess.TimeoutExpired:
+                 ending = f"\n[stopped after {seconds} seconds]"
++            finally:
++                try:  # its worker processes too
++                    os.killpg(proc.pid, signal.SIGKILL)
++                except OSError:
++                    pass
++                if proc.poll() is None:
++                    proc.kill()
++                    proc.wait()
++        for name in list(collect or {}):
++            try:
++                wanted = os.path.join(folder, name)
++                if os.path.getsize(wanted) <= TUNED_BYTES:
++                    with open(wanted, encoding="utf-8") as f:
++                        collect[name] = f.read()
++                else:
++                    ending += f"\n[{name} was too large and is ignored]"
++            except (OSError, ValueError):
++                pass
+         with open(path, encoding="utf-8", errors="replace") as f:
+             return f.read() + ending
+ 
+ 
+ def run_explore(draft, explore, practice, clock):
++    """Returns what the experiment printed and the text of the tuned module it wrote, or None."""
+     if clock[0] > LOCAL_SECONDS:
+-        return ""
++        return "", None
+     began = time.monotonic()
++    collect = {TUNED: None}
+     try:
+         files = {**draft, "explore.py": explore, "practice.json": json.dumps(practice)}
+         code = LIMITS % (EXPLORE_SECONDS, EXPLORE_SECONDS) + RUN_EXPLORE
+-        return clip(run_local(files, code, EXPLORE_SECONDS), 12000)
++        printed = clip(run_local(files, code, EXPLORE_SECONDS, collect), 12000)
++        return printed, collect[TUNED]
+     except Exception as exc:
+-        return f"it could not be run: {exc!r}"
++        return f"it could not be run: {exc!r}", None
+     finally:
+         clock[0] += time.monotonic() - began
+ 
+@@ -358,7 +445,10 @@
+     for turn in range(3):
+         if turn == 2 and good:
+             break
+-        reply = api.ask(request + feedback)
++        try:
++            reply = api.ask(request + feedback)
++        except Exception:  # a failed call must not lose a good draft
++            break
+         if not reply:
+             break
+         changed = parse_files(reply)
+@@ -401,7 +491,8 @@
+         ids = list(ids)
+         assert "solve.py" in files and len(ids) <= self.trials_left
+         self.trials_left -= len(ids)
+-        return {"results": [{"id": i, "submitted": None, "score": ((n + self.asked) % 3) / 2}
++        bonus = 3 if "tuned.py" in files else 0  # so that a tuned module is kept
++        return {"results": [{"id": i, "submitted": None, "score": 1.0 if n < bonus else ((n + self.asked) % 3) / 2}
+                             for n, i in enumerate(ids)], "error": "ValueError: example", "log": "example"}
+ 
+ start = {"solve.py": "def solve(puzzle):\\n    return None\\n"}
+@@ -423,7 +514,8 @@
+ def smoke(draft):
+     """Run an improver with a fake api. Returns None if it works, else what it printed."""
+     solver = "Notes.\n" + show({"solve.py": "def solve(puzzle):\n    return puzzle['n']\n",
+-                                "explore.py": "print('explored')\n"})
++                                "explore.py": "print('explored')\n"
++                                              "with open('tuned.py', 'w') as f:\n    f.write('SWITCH = 1\\n')\n"})
+     # this tiny improver starts no smoke test of its own, so the nesting ends here
+     tiny = show({"improve.py": "import re\n\n\ndef improve(files, world, practice, api):\n"
+                                "    while api.calls_left > 0:\n"

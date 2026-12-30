@@ -1,0 +1,249 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -1,9 +1,9 @@
+ """An improver.
+ 
+ improve() builds a solver for a world in a chain of sessions: a first draft, then refinements of the best one. Every
+-refinement sees scores, failures with processor time and tracebacks, the notes and rival drafts of earlier sessions,
++refinement sees scores, failures with tracebacks, processor times, the notes and rival drafts of earlier sessions,
+ and the output of experiments (explore.py) that earlier sessions asked for. A session may send rival settings
+-(options_b.py, ...) with its solver; spare trials decide between them.
++(options_b.py, ...) with its solver; spare trials decide between them. A draft without failures gets one review.
+ rewrite() writes the next improver: draft, smoke test with a fake api, review. Only a version that runs is returned.
+ """
+ 
+@@ -15,15 +15,19 @@
+ import tempfile
+ import time
+ import traceback
++from concurrent.futures import ThreadPoolExecutor
+ 
+ SHOWN_CHARS = 60000  # room for practice puzzles in the request
+ FAILED = 10  # failed puzzles printed with the best draft
+ FAILED_CHARS = 36000
+ RIVAL_CHARS = 40000  # room for the source of a rival draft
+-BROKEN_CHARS = 40000  # room for a reply that could not be used
+-EXPLORE_SECONDS = 60
+-LOCAL_SECONDS = 400  # own time for experiments and diagnosis, of the 10 minutes
++BROKEN_CHARS = 60000  # room for a reply that could not be used; a whole improver has to fit
++EXPLORE_SECONDS = 90
++TIMING_SECONDS = 70  # for running one draft here on the practice puzzles
++TIMING_MB = 480  # two solvers at once have to fit into the memory
++LOCAL_SECONDS = 430  # own time after which no experiment or timing is started, of the 10 minutes
+ VARIANTS = 3  # rival settings tried per reply
++PERFECT = 0.9999
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -71,8 +75,8 @@
+ your work, sees the first and last few thousand characters it prints. Use it to settle what you are unsure of:
+ test rival hypotheses over all practice puzzles, print the counterexamples, compare parameters. Print the most
+ important findings first, briefly, and guard each experiment with try/except so that one failure spares the others.
+-The solver is scored on the practice puzzles anyway, and the next session sees the scores and failures, so do not
+-spend the experiment on that.
++The solver is scored on the practice puzzles anyway, and the next session sees the scores, failures and processor
++times, so do not spend the experiment on that.
+ Before the first file, write a few lines of notes for that session: the rules you are sure of, those you guess, and
+ what to try next. It remembers nothing else. Always send a solver too, not the experiment alone.
+ """
+@@ -84,6 +88,13 @@
+ STUCK = """
+ The latest draft did not beat the best one. Do not repeat its attempt: question the reading of the rules that the
+ drafts share, look for what the failures have in common, and consider a different method.
++"""
++
++REVIEW = """
++The draft solves every practice puzzle it was tested on, so this is a review for the sake of new puzzles. Look for
++rules that fit the practice answers by chance, cases of the description that the practice puzzles lack, inputs that
++could crash it, and larger puzzles that could exceed the processor time. Mend only what is really weak and keep the
++rest as it is. If nothing needs mending, reply with solve.py unchanged.
+ """
+ 
+ IMPROVER = f"""\
+@@ -127,6 +138,7 @@
+     tested = practice[:size]
+     request, shown = build_request(files, world, practice)
+     drafts, clock = [], [0.0]
++    reviewed = False
+ 
+     replies = [api.ask(request + (EXPLORE if api.calls_left > 1 else LAST))]
+     for _ in range(20):
+@@ -140,8 +152,10 @@
+             if problem:
+                 broken.append((problem, reply or ""))
+         best = pick(drafts)
+-        if api.calls_left <= 0 or api.trials_left < size or (best and best["score"] > 0.9999):
++        perfect = bool(best) and best["score"] > PERFECT
++        if api.calls_left <= 0 or api.trials_left < size or (perfect and reviewed):
+             break
++        reviewed = perfect
+         prompt = request
+         if best:
+             best["described"] = True
+@@ -151,10 +165,12 @@
+                 traceback.print_exc()
+                 prompt += (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1. "
+                            "Write a better version of it. The draft:\n" + show(best["files"]))
+-            if best is not drafts[-1]:
++            if perfect:
++                prompt += "\n" + REVIEW
++            elif best is not drafts[-1]:
+                 prompt += "\n" + STUCK
+         prompt += describe_broken(broken)
+-        prompt += "\n" + (EXPLORE if api.calls_left > 1 else LAST)
++        prompt += "\n" + (EXPLORE if api.calls_left > 1 and not perfect else LAST)
+         replies = [api.ask(prompt)]
+     best = pick(drafts)
+     return best["files"] if best else files
+@@ -251,9 +267,11 @@
+ 
+ def describe(best, drafts, tested, shown, clock):
+     scores = best["scores"]
++    task = ("Review it." if best["score"] > PERFECT else
++            "Write a better version of it. Find the cause behind the failures rather than patching single cases, "
++            "and start over if its approach is wrong.")
+     parts = [f"\n\nTHE BEST DRAFT SO FAR (draft {best['number']}) scored {best['score']:.3f} out of 1 on "
+-             f"{len(tested)} practice puzzles. Write a better version of it. Find the cause behind the failures rather "
+-             "than patching single cases, and start over if its approach is wrong. The draft:", show(best["files"])]
++             f"{len(tested)} practice puzzles. {task} The draft:", show(best["files"])]
+     if best["notes"]:
+         parts.append("Notes of its author, which may be mistaken:\n" + best["notes"])
+     if best["error"]:
+@@ -270,16 +288,30 @@
+ 
+     failed, count = [], [0] * 5
+     for n, p in enumerate(tested):
+-        if scores[p["id"]] < 0.9999:
++        if scores[p["id"]] < PERFECT:
+             failed.append((count[n % 5], n % 5, n, p))
+             count[n % 5] += 1
++    failed = [f[3] for f in sorted(failed, key=lambda f: f[:3])]  # every level, the easiest first
++    if "timed" not in best:
++        first = failed[:FAILED]
++        chosen = {p["id"] for p in first}
++        best["timed"] = run_puzzles(best["files"], first + [p for p in tested if p["id"] not in chosen], clock)
++    timed = best["timed"]
++    if timed:
++        slowest = sorted(timed.items(), key=lambda t: -t[1][0])[:6]
++        parts.append(f"Processor time, measured on {len(timed)} of the puzzles in a separate run with a limit of "
++                     f"4 seconds instead of 2, and of {TIMING_MB} MB of memory instead of 1 GB. "
++                     "The slowest: " + ", ".join(f"{i} {s:.2f} s" for i, (s, _) in slowest))
++
+     if failed:
+         parts.append("\nSOME PUZZLES IT DID NOT FULLY SOLVE")
+     room = FAILED_CHARS
+-    for _, _, _, p in sorted(failed, key=lambda f: f[:3])[:FAILED]:  # every level, the easiest first
++    for p in failed[:FAILED]:
+         said = (best["results"].get(p["id"]) or {}).get("submitted")
+         block = (f"{show_puzzle(p)}\nthe draft said: {clip(json.dumps(said, default=str), 6000)}\n"
+-                 f"score: {scores[p['id']]:.2f}\n{diagnose(best['files'], p['puzzle'], clock)}")
++                 f"score: {scores[p['id']]:.2f}")
++        if p["id"] in timed:
++            block += "\nrun again with a limit of 4 seconds instead of 2: " + timed[p["id"]][1]
+         if len(block) > room and room < FAILED_CHARS:
+             break
+         parts.append(block)
+@@ -326,7 +358,7 @@
+ try:
+     import resource
+     resource.setrlimit(resource.RLIMIT_CPU, (%d, %d))
+-    resource.setrlimit(resource.RLIMIT_AS, (700 << 20, 700 << 20))
++    resource.setrlimit(resource.RLIMIT_AS, (%d << 20, %d << 20))
+     resource.setrlimit(resource.RLIMIT_FSIZE, (20 << 20, 20 << 20))
+ except Exception:
+     pass
+@@ -339,6 +371,7 @@
+ 
+ RUN_PUZZLE = """\
+ import json, time, traceback
++time.monotonic = time.perf_counter = time.time = time.process_time
+ with open("puzzle.json") as f:
+     puzzle = json.load(f)
+ try:
+@@ -376,23 +409,37 @@
+     began = time.monotonic()
+     try:
+         files = {**draft, "explore.py": explore, "practice.json": json.dumps(practice)}
+-        code = LIMITS % (EXPLORE_SECONDS, EXPLORE_SECONDS) + RUN_EXPLORE
+-        return clip(run_local(files, code, EXPLORE_SECONDS), 12000)
++        code = LIMITS % (EXPLORE_SECONDS, EXPLORE_SECONDS, 700, 700) + RUN_EXPLORE
++        return clip(run_local(files, code, EXPLORE_SECONDS), 14000)
+     except Exception as exc:
+         return f"it could not be run: {exc!r}"
+     finally:
+         clock[0] += time.monotonic() - began
+ 
+ 
+-def diagnose(draft, puzzle, clock):
+-    if clock[0] > LOCAL_SECONDS:
+-        return ""
++def run_puzzles(draft, puzzles, clock):
++    """Run a draft here, two puzzles at a time, while time permits. Returns {id: (seconds, what it printed)}."""
+     began = time.monotonic()
++    deadline = began + min(TIMING_SECONDS, LOCAL_SECONDS - clock[0])
++    code = LIMITS % (4, 4, TIMING_MB, TIMING_MB) + RUN_PUZZLE
++
++    def one(p):
++        if time.monotonic() >= deadline:
++            return None
++        try:
++            printed = run_local({**draft, "puzzle.json": json.dumps(p["puzzle"])}, code, 10).strip()
++        except Exception:
++            return None
++        used = re.search(r"processor time used: ([\d.]+) s\Z", printed)
++        return (float(used.group(1)) if used else 4.0), clip(printed, 1500)
++
+     try:
+-        printed = run_local({**draft, "puzzle.json": json.dumps(puzzle)}, LIMITS % (4, 4) + RUN_PUZZLE, 8)
+-        return "run again with a limit of 4 seconds instead of 2: " + clip(printed.strip(), 1500)
++        with ThreadPoolExecutor(2) as pool:
++            found = list(pool.map(one, puzzles))
++        return {p["id"]: f for p, f in zip(puzzles, found) if f}
+     except Exception:
+-        return ""
++        traceback.print_exc()
++        return {}
+     finally:
+         clock[0] += time.monotonic() - began
+ 
+@@ -437,8 +484,9 @@
+     solver_replies, improver_reply = json.load(f)
+ 
+ class Api:
+-    def __init__(self, replies, calls, trials):
++    def __init__(self, replies, calls, trials, perfect=False):
+         self.replies, self.calls_left, self.trials_left, self.asked = replies, calls, trials, 0
++        self.perfect = perfect
+     def ask(self, prompt):
+         assert isinstance(prompt, str)
+         if self.calls_left <= 0:
+@@ -452,14 +500,17 @@
+         ids = list(ids)
+         assert "solve.py" in files and len(ids) <= self.trials_left
+         self.trials_left -= len(ids)
++        if self.perfect:
++            return {"results": [{"id": i, "submitted": None, "score": 1.0} for i in ids], "error": None, "log": ""}
+         return {"results": [{"id": i, "submitted": None, "score": ((n + self.asked) % 3) / 2}
+                             for n, i in enumerate(ids)], "error": "ValueError: example", "log": "example"}
+ 
+ start = {"solve.py": "def solve(puzzle):\\n    return None\\n"}
+ practice = [{"id": "p%d" % n, "puzzle": {"n": n}, "answer": n} for n in range(40)]
+-for shift in range(len(solver_replies)):
+-    made = improve.improve(dict(start), "An example world.", practice,
+-                           Api(solver_replies[shift:] + solver_replies[:shift], 4, 400))
++for shift in range(len(solver_replies) + 1):
++    perfect = shift == len(solver_replies)
++    replies = solver_replies if perfect else solver_replies[shift:] + solver_replies[:shift]
++    made = improve.improve(dict(start), "An example world.", practice, Api(replies, 4, 400, perfect))
+     assert isinstance(made, dict) and isinstance(made.get("solve.py"), str), "improve() returned no solver"
+     assert "puzzle['n']" in made["solve.py"], "improve() did not return the solver from the replies"
+ with open("improve.py") as f:
+@@ -485,7 +536,7 @@
+                                "    return files\n\n\n"
+                                "def rewrite(files, record, api):\n    return files\n"})
+     try:
+-        printed = run_local({**draft, "replies.json": json.dumps([[solver, "no files here", None], tiny])}, SMOKE, 150)
++        printed = run_local({**draft, "replies.json": json.dumps([[solver, "no files here", None], tiny])}, SMOKE, 200)
+     except Exception as exc:
+         return False, f"it could not be run: {exc!r}"
+     return "SMOKE TEST PASSED" in printed, clip(printed, 5000)

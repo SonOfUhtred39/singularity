@@ -1,0 +1,251 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -4,6 +4,7 @@
+ best one, guided by scores, wrong answers, crashes, running times and the output of analysis scripts the model
+ asked for. Drafts may leave doubtful rules open as options, which spare try-outs settle without another call.
+ A draft that solves all practice puzzles gets one review for new puzzles.
++A lost call, a broken reply or a failing try-out costs only itself: the remaining calls are still used.
+ rewrite() writes the next improver: a draft, a dry run of it in a made-up world, and a review.
+ """
+ 
+@@ -38,7 +39,8 @@
+   processes.
+ - File names: letters, digits and underscores ending in .py, at most 10 files, 100 KB in all.
+ - You have no tools in this session and cannot run anything. Reason it through, then send the finished solver
+-  files in this one reply.
++  files in this one reply. A reply that is cut off or holds no files is lost, so leave ample room for the files:
++  if a rule stays unclear after a fair effort, take the likeliest reading and go on.
+ 
+ How to do well:
+ - Only new puzzles count. Never store practice answers or special-case practice puzzles; find the rule that
+@@ -74,15 +76,19 @@
+ ]
+ 
+ PROBE = """
+-Optional: besides the solver files, you may also send a file probe.py. It is not part of the solver and does not
+-replace it: the solver files are needed in this reply in any case. It is run once, for at most 60 seconds, in a
+-folder with your solver files and practice.json, the full list of {"id", "puzzle", "answer"}. What it prints (keep
+-it under 6000 characters) is shown to whoever writes the next version. Use it to test hypotheses about rules you
+-are unsure of, over all practice puzzles, and label its output clearly.
++Recommended while any rule is in doubt: besides the solver files, also send a file probe.py. It is not part of the
++solver and does not replace it: the solver files are needed in this reply in any case. It is run once, for at most
++60 seconds, in a folder with your solver files and practice.json, the full list of {"id", "puzzle", "answer"}. What
++it prints (keep it under 6000 characters) is shown to whoever writes the next version. Use it to test hypotheses
++about rules over all practice puzzles: count for each reading how many answers it explains, and print the smallest
++counterexamples with the intermediate values. It may import your solver. Label its output clearly, and catch
++exceptions around each part so that one mistake does not lose the rest.
+ """
+ 
+ REPAIR = ("Write a better version of it. Find the cause behind each group of failures and fix that cause; if "
+-          "the approach itself is wrong or too slow, replace it. Do not break what works. The draft:")
++          "the approach itself is wrong or too slow, replace it. Trace at least one small failed puzzle by hand up to "
++          "the point where the draft and the right answer part, and check a new reading against solved puzzles "
++          "too. Do not break what works. The draft:")
+ 
+ REVIEW = ("It solves all of them, so review it for new puzzles: rules it guessed or left out, features that could "
+           "be combined or larger than seen here, running time, special cases fitted to the practice puzzles, "
+@@ -114,7 +120,8 @@
+ - File names: starting with "improve" and ending in .py, at most 10 files, 100 KB in all.
+ 
+ Make a few well-reasoned changes rather than many. A crash in the improver costs everything, so keep what works
+-and guard what might fail. A gap between practice score and score on new puzzles means overfitting.
++and guard what might fail. A gap between practice score and score on new puzzles means overfitting. Fewer drafts
++in the record than calls in the budget means that replies were lost or unusable.
+ 
+ {FORM}
+ """
+@@ -130,49 +137,72 @@
+         # The first drafts do not see the last quarter, which shows whether they generalise.
+         seen = practice[:max(5, len(practice) * 3 // 4)]
+         # Findings of analysis scripts stay in all later requests, notes on unusable replies only in the next one.
+-        other, findings, notes, first, reviewing = None, [], [], True, False
+-        while api.calls_left > 0 and api.trials_left >= len(tested) and not reviewing:
+-            reviewing = best["score"] >= SOLVED  # one review of a perfect draft, then stop
++        other, findings, notes, first, reviewed = None, [], [], True, False
++        for _ in range(rounds + 2):  # bounded, in case failing calls are not counted
++            if api.calls_left <= 0 or api.trials_left < len(tested) or reviewed:
++                break
++            reviewing = best["score"] >= SOLVED  # one usable review of a perfect draft, then stop
+             count = 2 if first and api.calls_left >= 3 else 1
+             request = build_request(files, world, seen if first else practice, len(practice))
+             if best["report"]:
+-                request += standing(best, other, tested, seen)
++                try:
++                    request += standing(best, other, tested, seen)
++                except Exception as exc:  # a plainer request is better than none
++                    print(f"standing() stopped early: {exc!r}")
++                    request += (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1. "
++                                + (REVIEW if reviewing else REPAIR) + "\n" + show(best["files"]))
+             request += "".join(findings[-3:] + notes)
+             request += "\n" + OPTIONS
+             if api.calls_left > count and not reviewing:
+                 request += PROBE
+             prompts = [request + (ANGLES[n] if first else "") + "\n\n" + FORM for n in range(count)]
+-            replies = (api.ask_many(prompts) if count > 1 else [api.ask(prompts[0])]) or []
++            replies = ask_all(api, prompts)
+             notes, first = [], False
+             base = best["files"] if best["report"] else files
+             for n, reply in enumerate(replies):
+-                changed = parse_files(reply or "") or lone_block(reply or "")
+-                probe = changed.pop("probe.py", None)
+-                draft = drop_unused_options({**base, **changed}, changed)
+-                if probe and api.calls_left > 0:
+-                    findings.append("\n\nAN ANALYSIS SCRIPT sent with an earlier draft:\n" + clip(probe, 8000)
+-                                    + "\nIt printed:\n" + run_probe(draft, probe, practice))
+-                problem = check(changed) or check_solver(draft)
+-                if problem:
+-                    notes.append(unusable(problem, changed, probe, reply))
+-                    continue
+-                if api.trials_left < len(tested):
+-                    break
+-                attempt = evaluate(draft, tested, api)
+                 try:
+-                    reserve = reserved(api, len(tested), len(replies) - n - 1)
+-                    attempt = tune(attempt, tested, evaluate, api, reserve, SOLVED)
+-                except Exception as exc:  # the untuned draft is still good
+-                    print(f"tune() stopped early: {exc!r}")
+-                if attempt["score"] >= best["score"]:  # on a tie the later one, written with more knowledge
+-                    if best["report"]:
+-                        other = best
+-                    best = attempt
+-                else:
+-                    other = attempt
++                    changed = parse_files(reply or "") or lone_block(reply or "")
++                    probe = changed.pop("probe.py", None)
++                    draft = drop_unused_options({**base, **changed}, changed)
++                    if probe and api.calls_left > 0:
++                        findings.append("\n\nAN ANALYSIS SCRIPT sent with an earlier draft:\n" + clip(probe, 8000)
++                                        + "\nIt printed:\n" + run_probe(draft, probe, practice))
++                    problem = check(changed) or check_solver(draft)
++                    if problem:
++                        note = unusable(problem, changed, probe, reply)
++                        if note not in notes:
++                            notes.append(note)
++                        continue
++                    if api.trials_left < len(tested):
++                        break
++                    attempt = evaluate(draft, tested, api)
++                    reviewed = reviewed or reviewing
++                    try:
++                        reserve = reserved(api, len(tested), len(replies) - n - 1)
++                        attempt = tune(attempt, tested, evaluate, api, reserve, SOLVED)
++                    except Exception as exc:  # the untuned draft is still good
++                        print(f"tune() stopped early: {exc!r}")
++                    if attempt["score"] >= best["score"]:  # on a tie the later one, written with more knowledge
++                        if best["report"]:
++                            other = best
++                        best = attempt
++                    else:
++                        other = attempt
++                except Exception as exc:  # one bad reply must not cost the calls that remain
++                    print(f"handling a reply stopped early: {exc!r}")
+     except Exception as exc:  # whatever happens, hand in the best solver so far
+         print(f"improve() stopped early: {exc!r}")
+     return best["files"]
++
++
++def ask_all(api, prompts):
++    """One reply or None for every prompt; a call that raises counts as an empty reply."""
++    try:
++        replies = api.ask_many(prompts) if len(prompts) > 1 else [api.ask(prompts[0])]
++        return list(replies or []) or [None]
++    except Exception as exc:
++        print(f"a call in improve() failed: {exc!r}")
++        return [None]
+ 
+ 
+ def reserved(api, full, waiting):
+@@ -194,13 +224,14 @@
+ def unusable(problem, changed, probe, reply):
+     """Tell the next author why a reply could not be used, with what can be saved from it."""
+     if changed:
+-        return (f"\n\nAn earlier reply was unusable: {problem}. Take over what is good in it:\n"
+-                + clip(show(changed), OTHER_CHARS))
++        return (f"\n\nAn earlier reply was unusable: {problem}. If its last file breaks off, the reply was too long: "
++                "write more compactly. Take over what is good in it:\n" + clip(show(changed), OTHER_CHARS))
+     if probe:
+         return "\n\nAn earlier reply held only the analysis script. This time the solver files are needed."
+     if reply:
+         return f"\n\nAn earlier reply was unusable: {problem}. It read:\n{clip(reply, 4000)}"
+-    return ""
++    return ("\n\nAn earlier session on this task ended without any reply, perhaps because it ran out of room while "
++            "still thinking. Settle on the most important improvements early and be sure to send the files.")
+ 
+ 
+ def evaluate(draft, tested, api):
+@@ -251,13 +282,22 @@
+     if failed:
+         parts.append("Not fully solved: "
+                      + json.dumps({p["id"]: round(scores.get(p["id"], 0), 2) for p in failed}))
++    other_said = {r["id"]: r.get("submitted") for r in other["report"]["results"]} if other else {}
++    shared = [p["id"] for p in failed if results.get(p["id"], {}).get("submitted") is not None
++              and results[p["id"]]["submitted"] == other_said.get(p["id"])]
++    if shared:
++        parts.append("On these, another draft gave exactly the same imperfect answer, which points to a rule that "
++                     "both misread rather than to a slip in the code: " + json.dumps(shared))
+     silent = [p for p in failed if results.get(p["id"], {}).get("submitted") is None]
+     parts.extend(crash_notes(best["files"], silent[:6]))
+     used = 0
+     for p in failed:
+-        said = json.dumps(results.get(p["id"], {}).get("submitted"))
++        submitted = results.get(p["id"], {}).get("submitted")
++        said = json.dumps(submitted)
+         text = (clip(show_puzzle(p), 12_000)
+                 + f"\nthe draft said: {clip(said, 4000)}\nscore: {scores.get(p['id'], 0):.2f}")
++        if submitted is not None and len(said) > 100:
++            text += "\nfirst difference: " + first_difference(submitted, p["answer"])
+         if used and used + len(text) > FAILED_CHARS:
+             break
+         parts.append(text)
+@@ -274,11 +314,37 @@
+     return "\n".join(parts)
+ 
+ 
++def first_difference(said, right, path="answer"):
++    """Where a long answer first departs from the practice answer."""
++    if isinstance(said, dict) and isinstance(right, dict):
++        for key in right:
++            if key not in said:
++                return f"{path} lacks the key {key!r}"
++            if said[key] != right[key]:
++                return first_difference(said[key], right[key], f"{path}[{key!r}]")
++        extra = [key for key in said if key not in right]
++        if extra:
++            return f"{path} has the extra key {extra[0]!r}"
++    elif isinstance(said, (list, tuple)) and isinstance(right, (list, tuple)):
++        for n, (a, b) in enumerate(zip(said, right)):
++            if a != b:
++                return first_difference(a, b, f"{path}[{n}]")
++        if len(said) != len(right):
++            return f"{path} has {len(said)} items instead of {len(right)}, the shared ones agree"
++    elif isinstance(said, str) and isinstance(right, str) and len(said) + len(right) > 100:
++        n = next((n for n, (a, b) in enumerate(zip(said, right)) if a != b), min(len(said), len(right)))
++        return f"{path}, from character {n}: {said[n:n + 40]!r} instead of {right[n:n + 40]!r}"
++    if said == right:
++        return "none"
++    return f"{path} is {clip(repr(said), 200)} instead of {clip(repr(right), 200)}"
++
++
+ # ---------------------------------------------------------------- writing the next improver
+ 
+ def rewrite(files, record, api):
+-    request = "\n".join([IMPROVER % record["budget"], "\nTHE PROGRAM", show(files),
+-                         "\nITS LAST JOB", clip(json.dumps(record), 30_000)])
++    budget = {"calls": 4, "trials": 400, **(record.get("budget") or {})}
++    request = "\n".join([IMPROVER % budget, "\nTHE PROGRAM", show(files),
++                         "\nITS LAST JOB", clip(json.dumps(record, default=str), 30_000)])
+     good, feedback = None, ""
+     for _ in range(3):
+         if getattr(api, "calls_left", 1) <= 0:
+@@ -292,7 +358,10 @@
+         if reviewed and not changed:
+             break
+         candidate = {**(good or files), **changed}
+-        problem = check(changed) or check_improver(candidate) or dry_run(candidate)
++        try:
++            problem = check(changed) or check_improver(candidate) or dry_run(candidate)
++        except Exception as exc:  # a version that cannot even be checked is not used
++            problem = f"checking it failed: {exc!r}"
+         if problem is None:
+             good = candidate
+             if reviewed:

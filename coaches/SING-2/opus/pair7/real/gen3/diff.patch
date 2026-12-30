@@ -1,0 +1,179 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -4,7 +4,8 @@
+ The probe is an analysis program that is run here on all the practice data, and whose output goes into the next
+ request. Variants are other versions of solve.py, tried with practice trials that would otherwise go unused; the best
+ one is kept. So each fresh session starts from what the earlier ones learned, and from measurements it could not
+-make itself. rewrite() writes the next improver, and runs every draft against a stand-in api before trusting it.
++make itself. A perfect practice score does not end the job: the calls left go to what new puzzles may still break.
++rewrite() writes the next improver, and runs every draft against a stand-in api before trusting it.
+ """
+ 
+ import json
+@@ -18,9 +19,10 @@
+ from concurrent.futures import ThreadPoolExecutor
+ 
+ LEVELS = 5  # practice puzzles come in this many levels, in turn
+-SHOWN_CHARS = 60000  # room for practice puzzles in the request
++SHOWN_CHARS = 90000  # room for practice puzzles in the request
+ FAILED_CHARS = 24000  # room for failed puzzles in the feedback
+ HISTORY_CHARS = 24000  # room for what rounds before the last one learned
++PERFECT = 0.9999
+ PROBE = "probe.py"
+ PROBE_SECONDS = 120
+ PROBE_CHARS = 16000
+@@ -53,6 +55,9 @@
+   examples, the hard ones included, before you build on it. The description may leave things out; the examples
+   do not lie.
+ - Only new puzzles count. Never store practice answers or special-case practice puzzles; find the general rule.
++- New puzzles will hold values, sizes and combinations of rules that no practice puzzle shows, so solvers tend to
++  do worse on them than in practice. Handle every case the description allows, and where the examples leave a rule
++  open, take the simplest reading that fits them all.
+ - Prefer an exact method. Where search is needed, make it an anytime search that keeps its best answer so far
+   and returns by about 1.5 seconds. Wrap risky parts so that some valid answer always comes back.
+ 
+@@ -66,9 +71,10 @@
+ import, practice.json (all practice puzzles, a list of {{"id", "puzzle", "answer"}}) and results.json
+ ({{id: {{"submitted", "score"}}}} for your draft). Use it for what you cannot do by hand: test competing hypotheses on
+ all the data, compare variants or settings, find where an intermediate step goes wrong. If the scoring rule can be
+-rebuilt, write it down as code, check it against results.json, and use it to measure alternatives. Print compact
+-conclusions with a few telling cases, the most important first, and guard each part so that one error does not lose
+-the rest.
++rebuilt, write it down as code, check it against results.json, and use it to measure alternatives. Once the rules are
++mostly known, it can also make fresh puzzles like the hardest ones, and look for crashes, slow cases, and cases where
++the solver disagrees with a simpler, slower method. Print compact conclusions with a few telling cases, the most
++important first, and guard each part so that one error does not lose the rest.
+ 
+ {FORM}
+ """
+@@ -129,13 +135,17 @@
+         if api.calls_left <= 0 or api.trials_left < len(ids):
+             break
+         spare = spare_variants(api, len(ids))
++        perfect = state["score"] > PERFECT
+         reply = api.ask(request + recall(history[:-1]) + standing + note + probed
+-                        + closing(api.calls_left, spare)) or ""
++                        + closing(api.calls_left, spare, perfect)) or ""
+         last = api.calls_left <= 0
+         # a stray file with another kind of name must not spoil the whole reply
+         changed = {name: text for name, text in parse_files(reply).items() if re.fullmatch(r"\w+\.py", name)}
+         probe = changed.pop(PROBE, None)
++        if perfect and reply and not changed and not probe:
++            break  # the review found nothing to change
+         variants = take_variants(changed)
++        changed = rescue(changed, variants)
+         notes = clip(re.split(r"^=== FILE: ", reply, maxsplit=1, flags=re.M)[0].strip(), 8000)
+         problem = check(changed) or too_big({**state["best"], **changed})
+         if problem:
+@@ -166,7 +176,7 @@
+         if score >= state["score"]:
+             state["best"], state["score"], state["results"] = draft, score, results
+             best_scores = scores
+-            if last or score > 0.9999:
++            if last:
+                 break
+             standing = (describe(draft, report, tried, scores, shown, notes) + rivals
+                         + work(state, LOCAL_SECONDS, local_report, draft, tried, score))
+@@ -222,6 +232,18 @@
+     return variants
+ 
+ 
++def rescue(changed, variants):
++    """If solve.py is broken but one of its variants is sound, let the variant take its place."""
++    if "solve.py" not in changed or check(changed) is None:
++        return changed
++    for name in list(variants):
++        repaired = {**changed, "solve.py": variants[name]}
++        if check(repaired) is None:
++            del variants[name]
++            return repaired
++    return changed
++
++
+ def compare(chosen, attempts):
+     """Tell how the versions sent in one reply did against each other."""
+     if len(attempts) < 2:
+@@ -236,7 +258,7 @@
+         worse = [i for i, s in a["scores"].items() if s < chosen["scores"][i]]
+         parts.append(f"{a['name']} did better on {better} and worse on {worse}. "
+                      f"First error: {clip(str(a['report']['error']), 1000)}\n"
+-                     f"Its source:\n{clip(a['draft'].get('solve.py', ''), 5000)}")
++                     f"Its source:\n{clip(a['draft'].get('solve.py', ''), 8000)}")
+     return "\n".join(parts)
+ 
+ 
+@@ -268,7 +290,7 @@
+         state["worked"] += time.monotonic() - start
+ 
+ 
+-def closing(calls, spare):
++def closing(calls, spare, perfect):
+     if calls == 1:
+         text = (f"\n\nThis is the last round: send no {PROBE}. Send the solver you trust most to do well on new "
+                 "puzzles; it replaces the best draft only if it scores at least as well on the practice puzzles.")
+@@ -276,12 +298,19 @@
+         text = (f"\n\nAfter this reply, {calls - 1} more round(s) follow. Send the best solver you can now, and a "
+                 f"{PROBE} that will tell the next session what it most needs to know. If small repairs have stopped "
+                 "paying, question the assumed rules or the method itself.")
++    if perfect:
++        text += ("\n\nThe best draft already has full score on the practice puzzles, so all that is left to gain is on "
++                 "new ones. Review it for that: cases the description allows but practice does not show, guesses that "
++                 "merely fit the examples, crashes, and hard puzzles that could take too long. Change only what you "
++                 "are sure makes it sounder, and keep the rest as it is. If nothing needs changing, reply with a "
++                 "short note and no files.")
+     if spare > 0:
+         names = " and ".join(VARIANTS[:spare])
+         text += (f"\n\nVariants: besides solve.py you may send {names}. Each is a full replacement for solve.py that "
+                  "also defines solve(puzzle). All are tried on the practice puzzles, and the best takes the place of "
+-                 "solve.py. Use them where you are truly unsure: another reading of a rule, another method, or a "
+-                 "safer change. Keep them short by putting shared code in a module of another name that each of "
++                 "solve.py. The trials for them are set aside and cost nothing, so whenever a rule, a method or a "
++                 "setting is in doubt, send the other likely choice as a variant instead of only guessing. "
++                 "Keep them short by putting shared code in a module of another name that each of "
+                  "them imports; they must not import solve or one another.")
+     return text
+ 
+@@ -455,6 +484,8 @@
+             return None
+         self.calls_left -= 1
+         self.n += 1
++        return self.reply()
++    def reply(self):
+         if self.n == 2:
+             return "no files here"
+         reply = "Notes.\\n" + HEAD % "solve.py" + SOLVE % min(self.n, 2) + END
+@@ -477,6 +508,12 @@
+             results.append({"id": i, "submitted": said, "score": float(said == 2 * n)})
+         return {"results": results, "error": None, "log": ""}
+ 
++class Easy(Api):
++    def reply(self):
++        if self.n > 1:
++            return "Nothing to change."
++        return "Notes.\\n" + HEAD % "solve.py" + SOLVE % 2 + END
++
+ practice = [{"id": "p%d" % n, "puzzle": n, "answer": 2 * n} for n in range(1, 41)]
+ start = {"solve.py": "def solve(puzzle):\\n    return None\\n"}
+ made = improve.improve(dict(start), "Double the number.", practice, Api(4, 400))
+@@ -485,6 +522,11 @@
+ exec(made["solve.py"], space)
+ assert space["solve"](3) == 6, ("improve() did not return the best solver. The first reply held a bad one and a "
+                                 "probe.py, the second no files, the later ones a perfect solver")
++made = improve.improve(dict(start), "Double the number.", practice, Easy(4, 400))
++space = {}
++exec(made["solve.py"], space)
++assert space["solve"](3) == 6, ("improve() did not return the best solver. The first reply held a perfect one, "
++                                "the later ones no files")
+ made = improve.improve(dict(start), "Double the number.", practice, Api(0, 400))
+ assert isinstance(made, dict) and "solve.py" in made, "improve() without replies must return the old solver"
+ record = {"drafts": [], "score_on_new_puzzles": 0.5, "error": None, "budget": {"calls": 4, "trials": 400}}
+@@ -520,7 +562,8 @@
+         if passed == 2:
+             break
+         feedback = ("\n\nYOUR DRAFT, which passed a short rehearsal with a stand-in api\n" + show(draft)
+-                    + "\nLook it over for mistakes and weak spots, and send the files that need changes, complete.")
++                    + "\nLook it over for mistakes and weak spots, and send the files that need changes, complete. "
++                      "If none do, reply with a short note and no files.")
+     return good
+ 
+ 

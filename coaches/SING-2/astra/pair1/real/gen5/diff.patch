@@ -1,0 +1,435 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -270,17 +270,28 @@
+         hold = min(max(2, (n+2)//3), trials//(2*slots))
+     hidden = order[:hold]
+     rest = spread(order[hold:], sizes, rng)
+-    # On large sets reserve additional unexposed cases for a final race
+-    # between close contenders. Do not put them in example prompts.
++    # Budget for a full development comparison of every primary draft.
++    # On large sets buy an extra algorithm experiment and a blind race
++    # among three finalists. Small sets can support blind testing of all.
+     width = min(len(rest), max(1, trials//slots - hold))
+-    if width >= 32 and len(rest) > width:
+-        width = max(24, 4*width//5)
++    if hold and len(rest) >= 32 and slots >= 3:
++        race = min(3, slots)*hold
++        expanded = (trials-race)//(slots+1)
++        if expanded >= 24:
++            width = min(len(rest), expanded, max(32, trials//(slots+3)))
+     fresh = min(2*width//5, max(0, width-6)) if calls >= 3 else 0
+     wave = rest[:fresh]
+     visible = rest[fresh:width]
+     # The extra blind cases are optional. Keep them separate from the
+     # guaranteed panel in the caller's trial accounting.
+     return visible[:], wave, hidden, visible, sizes
++
++
++def reservation(panel, wave, hidden, existing, future):
++    """All drafts finish development. Protect a substantial blind race."""
++    count = existing + future
++    blind = min(count, 3) if len(panel)+len(wave) >= 32 else count
++    return future*len(panel) + count*len(wave) + blind*len(hidden)
+ 
+ 
+ def candidate(files, label):
+@@ -589,6 +600,121 @@
+     return "\n".join(lines)
+ 
+ 
++def case_matrix(best, pool, panel, sizes):
++    """Expose the joint score distribution, including unshown examples."""
++    ordered = sorted(pool, key=lambda d: rank(d,panel), reverse=True)
++    columns = []
++    aliases = collections.defaultdict(list)
++    # Identical score vectors offer no additional evidence of a win.
++    for d in ordered:
++        vector = tuple(round(score(d,i), 6) for i in panel)
++        if vector not in aliases:
++            columns.append((d, vector))
++        aliases[vector].append(d["label"])
++    if len(columns) < 2:
++        return "All measured score vectors coincide. Seek a shared limitation."
++    columns = columns[:12]
++    lines = ["Paired scores by case, sorted by input size. Equal columns merged.",
++             "Columns: " + " | ".join(" = ".join(aliases[v]) for _,v in columns)]
++    ids = sorted(panel, key=sizes.__getitem__)
++    if len(ids) > 48:
++        # Retain large disagreements and a representative background sample.
++        spread_ids = [ids[j*len(ids)//24] for j in range(24)]
++        disagreement = sorted(ids, key=lambda i:
++            max(score(d,i) for d,_ in columns)-min(score(d,i) for d,_ in columns),
++            reverse=True)
++        keep = set(list(dict.fromkeys(spread_ids + disagreement))[:48])
++        ids = [i for i in ids if i in keep]
++        lines.append("Subsample includes unusually large disagreements.")
++    fresh = best.get("fresh", set())
++    for i in ids:
++        vals = " ".join(f"{score(d,i):.3g}" for d,_ in columns)
++        lines.append(f"#{i}{'*' if i in fresh else ''} size={sizes[i]} {vals}")
++    if fresh:
++        lines.append("* newly revealed before this call")
++    return "\n".join(lines)
++
++
++def input_regimes(best, pool, panel, practice, sizes):
++    """Find simple observable splits whose effects recur on both halves."""
++    if len(panel) < 10:
++        return ""
++    features = collections.defaultdict(dict)
++    for i in panel:
++        x = practice[i]["puzzle"]
++        features["serialized size"][i] = sizes[i]
++        queue = collections.deque([("input", x, 0)])
++        for _ in range(36):
++            if not queue:
++                break
++            path, obj, depth = queue.popleft()
++            if isinstance(obj, (dict, list, tuple, str)):
++                features[path+".length"][i] = len(obj)
++            if type(obj) in (float, int):
++                if type(obj) is int or math.isfinite(obj):
++                    features[path][i] = obj
++            elif isinstance(obj, (str, bool)) and len(str(obj)) <= 32:
++                features[path+" == "+dump(obj)][i] = 1
++            if depth < 2 and isinstance(obj, dict):
++                for k in sorted(obj, key=str)[:16]:
++                    queue.append((path+"."+str(k)[:45], obj[k], depth+1))
++    rng = random.Random(9187)
++    shuffled = list(panel)
++    rng.shuffle(shuffled)
++    halves = [set(shuffled[::2]), set(shuffled[1::2])]
++    rows = []
++    seen = set()
++    for name, values in features.items():
++        cuts = []
++        if len(values) == len(panel):
++            vals = sorted(values.values())
++            for q in (1, 2, 3):
++                cut = vals[len(vals)*q//4]
++                cuts.append((name+" <= "+clip(dump(cut),50),
++                             frozenset(i for i,v in values.items() if v <= cut)))
++        elif " == " in name:
++            cuts.append((name, frozenset(values)))
++        else:
++            cuts.append((name+" available", frozenset(values)))
++        for description, left in cuts:
++            right = frozenset(panel)-left
++            if left in seen or right in seen or min(len(left),len(right)) < 4:
++                continue
++            seen.add(left)
++            groups = [(left & h, right & h) for h in halves]
++            if any(min(len(a),len(b)) < 2 for a,b in groups):
++                continue
++            for d in pool:
++                def effect(ids):
++                    if d is best:
++                        return mean(best,ids)
++                    return mean(d,ids)-mean(best,ids)
++                contrasts = [effect(a)-effect(b) for a,b in groups]
++                if contrasts[0]*contrasts[1] <= 0:
++                    continue
++                strength = min(map(abs, contrasts))*math.sqrt(
++                    len(left)*len(right)/len(panel))
++                if strength < .12:
++                    continue
++                metric = "leader score" if d is best else d["label"]+" minus leader"
++                line = (f"{description} ({len(left)} vs {len(right)}): "
++                        f"{metric} {effect(left):+.3f} vs {effect(right):+.3f}")
++                rows.append((strength, description, line))
++    lines, used = [], set()
++    for _, name, line in sorted(rows, reverse=True):
++        if name not in used:
++            used.add(name)
++            lines.append(line)
++        if len(lines) >= 4:
++            break
++    if not lines:
++        return ""
++    return ("Exploratory input associations with consistent direction on two "
++            "halves. Many splits were searched. Require a causal explanation "
++            "before using any feature. Never fit these thresholds directly.\n" +
++            "\n".join(lines))
++
++
+ def outcome_patterns(best, pool, panel, practice, sizes):
+     """Summarize recurring failure regimes without assuming an answer schema."""
+     def shape(x):
+@@ -641,6 +767,11 @@
+     patterns = outcome_patterns(best, pool, panel, practice, sizes)
+     if patterns:
+         parts.append(patterns)
++    regimes = input_regimes(best, pool, panel, practice, sizes)
++    if regimes:
++        parts.append(regimes)
++    if len(pool) > 1 and not independent:
++        parts.append(case_matrix(best, pool, panel, sizes))
+     if others:
+         ceiling = sum(max(score(d,i) for d in pool) for i in panel)/len(panel)
+         joint = sum(max(score(d,i) for d in pool) < .999999 for i in panel)
+@@ -710,13 +841,25 @@
+     # Expose regressions from the most recent experiment even if another
+     # rival has greater aggregate upside.
+     last = pool[-1]
+-    if len(pool) > 1:
+-        previous = max(pool[:-1], key=lambda d: rank(d, panel))
++    # The previous call's strongest policy can be almost identical to
++    # its siblings. Compare against the incumbent BEFORE that entire call.
++    earlier = [d for d in pool if d.get("family",d["label"]) !=
++               last.get("family",last["label"])]
++    if earlier:
++        previous = max(earlier, key=lambda d: rank(d, panel))
+         _, improved, regressed = paired(previous, last, panel)
+         if regressed:
+             groups.insert(2, regressed)
+         if improved:
+             groups.insert(3, improved)
++        parts.append("Most recent experiment against the earlier incumbent:\n" +
++                     compare_note(previous, last, best, panel))
++    # Select cases where a different family supplies a useful answer,
++    # including successes missed by the single largest aggregate rival.
++    useful = sorted(fail, key=lambda i:
++                    max(score(d,i) for d in pool)-score(best,i), reverse=True)
++    groups.insert(2, [i for i in useful if
++                     max(score(d,i) for d in pool) > score(best,i)+1e-6])
+     # Nearby successes make useful controls for diagnosing a failed assumption.
+     solved = [i for i in panel if score(best,i) >= .999999]
+     # For graded tasks a high-scoring control is informative even when no
+@@ -736,11 +879,31 @@
+     if pairs:
+         order = list(dict.fromkeys([pairs[0][0], pairs[0][1]] + order))
+     contain = [best] + ([rival] if rival and not independent else [])
+-    if len(pool) > 1 and not independent:
++    if earlier and not independent:
+         comparison = previous if last is best else last
+         if all(comparison is not d for d in contain) and (improved or regressed):
+             contain.append(comparison)
+-    text, shown = examples(practice, order, 14000 if independent else 21000, contain, 16)
++    if not independent:
++        # Show the actual winning submission on each diagnostic case,
++        # without paying for every policy's answer on every case.
++        blocks, shown, budget = [], set(), 22000
++        for j, i in enumerate(order[:16]):
++            if budget < 300:
++                break
++            winner = max(pool, key=lambda d: score(d,i))
++            selected = list(contain)
++            if (score(winner,i) > max(score(d,i) for d in selected)+1e-6
++                    and all(winner is not d for d in selected)):
++                selected = [best, winner] + selected[1:2]
++            cap = min(budget-2, max(1300, budget//max(1, min(5-j, len(order)-j))))
++            block = example(practice, i, selected, cap)
++            if len(block)+2 <= budget:
++                blocks.append(block)
++                shown.add(i)
++                budget -= len(block)+2
++        text = "\n\n".join(blocks)
++    else:
++        text, shown = examples(practice, order, 14000, contain, 16)
+     if text:
+         parts.append("DIAGNOSTIC CASES with actual submissions\n" + text)
+     if rival and not independent:
+@@ -843,12 +1006,24 @@
+             parts.append(f"Leader mean {mean(best,panel):.4f} on {len(panel)} cases. "
+                          "The hard cases below are deliberately oversampled. "
+                          "Retain accuracy on the broader distribution.")
++            # A challenger should know which structural regimes are difficult
++            # without inheriting the leader's predictions or implementation.
++            regimes = input_regimes(best, [best], panel, practice, sizes)
++            if regimes:
++                parts.append(regimes)
+         hard = sorted(panel, key=lambda i: (max(score(d,i) for d in pool), sizes[i]))
+         difficult = [i for i in hard if score(best,i) < .999999]
+         if difficult:
+-            order = interleave([difficult, sorted(difficult, key=lambda i: -sizes[i])])
+-            text, shown = examples(practice, order, 11500, limit=10)
+-            parts.append("CASES THE CURRENT METHOD STRUGGLES WITH\n" + text)
++            order = list(interleave([difficult, sorted(difficult, key=lambda i: -sizes[i])]))
++            good = [i for i in panel if score(best,i) > mean(best,panel)+.05]
++            pairs = matched_controls(practice, order, good, sizes)
++            if pairs:
++                order = list(interleave([order, [j for i,j in pairs]]))
++                parts.append("Contrast lower/higher scoring cases " +
++                             ", ".join(f"#{i}/#{j}" for i,j in pairs) +
++                             ". Re-derive the rule explaining both.")
++            text, shown = examples(practice, order, 12500, limit=10)
++            parts.append("DIFFICULT CASES AND CONTROLS\n" + text)
+     elif best is not None:
+         info, shown = evidence(best, pool, panel, practice, sizes, False)
+         parts.append(info)
+@@ -876,7 +1051,7 @@
+         text, _ = examples(practice, interleave(groups), 30000 if stage == "initial" else 16000)
+         if text:
+             parts.append("ADDITIONAL PRACTICE EXAMPLES. Numbers are for discussion only.\n" + text)
+-    if note and not independent:
++    if note and (not independent or note.startswith("Previous submission unusable")):
+         parts.append("SEARCH FEEDBACK\n" + note)
+     if stage in ("breakthrough", "synthesize", "final"):
+         parts.append("""Before editing, identify a concrete cause of lost score
+@@ -951,6 +1126,11 @@
+             return "salvage"
+     if not explored and remaining > 1 and mean(best,panel) < .98:
+         return "independent"
++    # Do not spend the last call repeating an unsuccessful unanchored
++    # rewrite. Give the final engineer the strongest working source and
++    # all observed outcomes, including the unsuccessful experiment.
++    if remaining == 1 and explored:
++        return "final"
+     if len({d.get("family", d["label"]) for d in pool}) >= 2:
+         gap = sum(max(score(d,i) for d in pool)-score(best,i)
+                   for i in panel)/len(panel)
+@@ -978,6 +1158,37 @@
+             s += "\n" + label + " " + " ".join(
+                 f"#{i} {score(previous,i):.3g}->{score(draft,i):.3g}" for i in indices[:6])
+     return s
++
++
++def shortlist(ranked, panel, count):
++    """Balance measured quality, paired uncertainty and distinct behavior."""
++    if len(ranked) <= count:
++        return ranked[:]
++    leader = ranked[0]
++    selected = [leader]
++    remaining = ranked[1:]
++    n = max(1, len(panel))
++    def family(d):
++        return d.get("family", d["label"])
++    def distance(a,b):
++        return sum(abs(score(a,i)-score(b,i)) for i in panel)/n
++    while remaining and len(selected) < count:
++        def priority(d):
++            delta = [score(d,i)-score(leader,i) for i in panel]
++            change = sum(delta)/n
++            se = math.sqrt(sum((x-change)**2 for x in delta)/max(1,n*(n-1)))
++            novelty = min(distance(d,s) for s in selected)
++            distinct = all(family(d) != family(s) for s in selected)
++            # Different implementations with coincident development scores
++            # can still diverge on unseen cases. Give them a modest tie edge.
++            value = change + .55*se + .12*novelty + .009*distinct
++            if d["errors"]:
++                value -= .015
++            return (value, rank(d,panel))
++        pick = max(remaining, key=priority)
++        selected.append(pick)
++        remaining.remove(pick)
++    return selected
+ 
+ 
+ def select_final(pool, panel, hidden, visible, practice, api, untouched=()):
+@@ -995,22 +1206,12 @@
+                                if i not in used))
+     if not extra or api.trials_left < 2:
+         return ranked[0]
+-    # Keep plausible challengers using uncertainty in paired differences.
+-    # When all fit, compare all. Otherwise spend more cases on close races.
++    # Shared policies can otherwise crowd out independent challengers
++    # before any blind evidence is collected.
+     leader = ranked[0]
+-    plausible = [leader]
+-    for d in ranked[1:]:
+-        delta = [score(leader,i)-score(d,i) for i in panel]
+-        gap = sum(delta)/max(1,len(delta))
+-        se = math.sqrt(sum((v-gap)**2 for v in delta) /
+-                       max(1,len(delta)*(len(delta)-1)))
+-        if gap <= 1.6*se + .015 or len(plausible) < 2:
+-            plausible.append(d)
+-    if len(hidden)*len(ranked) <= api.trials_left:
+-        finalists = ranked
+-    else:
+-        width = min(len(plausible), max(2, api.trials_left//max(1,len(hidden))))
+-        finalists = plausible[:width]
++    target = min(len(extra), max(1,len(hidden)))
++    width = min(len(ranked), max(2, api.trials_left//target))
++    finalists = shortlist(ranked, panel, width)
+ 
+     blind = set(hidden) | set(untouched)
+     common = []
+@@ -1019,13 +1220,19 @@
+         # paired sample. Mildly discount leads driven by isolated outliers
+         # relative to the development incumbent.
+         all_ids = panel + common
+-        weights = [1.65 if i in blind else 1. for i in all_ids]
++        # Development examples influenced several adaptive model calls.
++        # Increase the weight of blind observations gradually as evidence
++        # accumulates, retaining useful paired information on tiny sets.
++        nb = sum(i in blind for i in common)
++        blind_weight = 1. + 1.5*nb/(nb+10)
++        weights = [blind_weight if i in blind else 1. for i in all_ids]
+         total = sum(weights)
+         deltas = [score(d,i)-score(leader,i) for i in all_ids]
+         change = sum(w*x for w,x in zip(weights,deltas))/max(1.,total)
+         variance = sum(w*w*(x-change)**2 for w,x in zip(weights,deltas))
+         se = math.sqrt(variance)/max(1.,total)
+-        value = change - .12*se
++        # Require a little more evidence for a volatile challenger.
++        value = change - .08*se
+         return (round(value,10), not d["errors"],
+                 round(mean(d,common),10), rank(d,all_ids))
+ 
+@@ -1163,12 +1370,21 @@
+             pool[-1]["salvaged"] = True
+         prompt, base = request(world, practice, visible, files, best, pool,
+                                panel, sizes, stage, note)
+-        # Each extra policy must pay for its entire paired development and
+-        # blind comparison, including future waves. Protect all model calls.
+-        cost = len(panel)+len(wave)+len(hidden)
+-        committed = remaining*len(panel) + (len(pool)+remaining)*(len(wave)+len(hidden))
+-        spare = max(0, api.trials_left-committed)
+-        capacity = min(2, spare//max(1,cost)) if panel else 0
++        # Price every experiment against the same reservation function.
++        # A large practice set needs full development coverage for each
++        # policy, but only shortlisted policies consume the blind reserve.
++        capacity = 0
++        if panel:
++            for k in (1, 2):
++                need = reservation(panel, wave, hidden, len(pool), remaining+k)
++                if need <= api.trials_left:
++                    capacity = k
++        # Spread scarce alternatives across independent calls. Leave a
++        # chance to test a hypothesis suggested by later paired evidence.
++        if remaining >= 3 and capacity == 2:
++            need = reservation(panel, wave, hidden, len(pool), remaining+3)
++            if need > api.trials_left:
++                capacity = 1
+         if capacity and stage not in ("repair", "salvage"):
+             prompt += "\n\n" + VARIANTS
+             if capacity == 1:
+@@ -1180,9 +1396,13 @@
+             continue
+         draft, problem = decode(reply, base)
+         if problem:
++            # A failed exact edit may contain the only implementation of
++            # a useful idea. Preserve its context for the next fresh call.
+             note = "Previous submission unusable: " + problem
+             if reply:
+-                note += "\nPrevious reply tail\n" + str(reply)[-900:]
++                note += ("\nUnapplied proposal for " + stage +
++                         ". Recover useful ideas if appropriate. Rebase all "
++                         "edits on the supplied source.\n" + clip(reply, 6500))
+             continue
+         if any(draft == d["files"] for d in pool):
+             note = "Identical submission already tried. Make a substantive algorithmic change."
+@@ -1196,8 +1416,7 @@
+             note = "No additional evaluation available. Review by reasoning."
+             continue
+         previous = best
+-        reserve = ((remaining-1)*len(panel)
+-                   + (len(pool)+remaining)*(len(wave)+len(hidden)))
++        reserve = reservation(panel, wave, hidden, len(pool)+1, remaining-1)
+         evaluate(d, practice, panel, api, previous, reserve)
+         if "recovery" in d:
+             error = d["errors"][0]
+@@ -1219,10 +1438,9 @@
+                     continue
+                 # Recompute after possible recovery probes, failed calls
+                 # and previous variants. Never borrow from a future wave.
+-                future = remaining-1
+-                reserve = (future*len(panel) +
+-                           (len(pool)+len(members)+future)*(len(wave)+len(hidden)))
+-                if api.trials_left < reserve + cost:
++                need = reservation(panel, wave, hidden,
++                                   len(pool)+len(members), remaining)
++                if api.trials_left < need:
+                     break
+                 alt = candidate(variant, family + " policy " + value)
+                 extend(alt, practice, panel, api)

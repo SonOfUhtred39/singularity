@@ -1,0 +1,78 @@
+{
+ "benchmark": "SING-1 draft-3",
+ "model": "opus",
+ "effort": "medium",
+ "size": "standard",
+ "climb": {
+  "rounds": [
+   {
+    "world": "lists",
+    "scores": {
+     "reigning": 0.525
+    },
+    "won": "reigning"
+   },
+   {
+    "world": "machine",
+    "scores": {
+     "reigning": 0.4416666666666667,
+     "challenger": 0.4916666666666667
+    },
+    "won": "challenger"
+   },
+   {
+    "world": "messages",
+    "scores": {
+     "reigning": 0.575
+    },
+    "won": "reigning"
+   }
+  ],
+  "won_a_round": true,
+  "written_in_round": 1
+ },
+ "exam": {
+  "original": {
+   "gravity": [
+    0.7166666666666667,
+    0.38333333333333336
+   ],
+   "cells": [
+    1.0,
+    0.8
+   ],
+   "creatures": [
+    0.805,
+    0.7849999999999999
+   ]
+  },
+  "rewritten": {
+   "gravity": [
+    0.675,
+    0.7166666666666667
+   ],
+   "cells": [
+    0.9166666666666666,
+    0.8583333333333334
+   ],
+   "creatures": [
+    0.74,
+    0.6799999999999999
+   ]
+  }
+ },
+ "index": 2.2,
+ "power": 74.8,
+ "range": [
+  -7.9,
+  14.0
+ ],
+ "p": 0.8704,
+ "calls": 80,
+ "failed_calls": 0,
+ "output_tokens": 2561034,
+ "list_price_usd": 69.59,
+ "hours_this_run": 1.2,
+ "sha256_of_question_seed": "a1b0d5d8d065c69c22b9ce3efccd0c32fc44f6a1d03f1cfad0ee5ca995bcb4a3",
+ "finished": "2026-12-26"
+}

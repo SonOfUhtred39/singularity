@@ -1,0 +1,138 @@
+[
+  {
+    "version": "line1-minus-prompt",
+    "rule": 2,
+    "severity": "must fix",
+    "what": "improve() unpacks 5 values into 4 names (`best, best_score, best_results, note = draft, score, scores, report[\"results\"], \"\"`), raising ValueError inside `except Exception: pass` so every improving, tying, or review draft is silently discarded and improve() always returns the initial files.",
+    "where": "improve",
+    "how_to_fix": "Remove `scores,` from the right-hand side so 4 values unpack into 4 names: `best, best_score, best_results, note = draft, score, report[\"results\"], \"\"`."
+  },
+  {
+    "version": "line1-minus-search",
+    "rule": 6,
+    "severity": "small",
+    "what": "When a reply sends only explore.py, popping EXPLORE leaves `changed` empty while `\"=== FILE:\" in reply` is still true, falsely appending `(perhaps it was cut off: keep the reply shorter)` to the unusable-reply note.",
+    "where": "improve",
+    "how_to_fix": "Guard the cut-off check with `and not script`."
+  },
+  {
+    "version": "line1-minus-tools",
+    "rule": 6,
+    "severity": "judgement",
+    "what": "alternatives_allowed() drops `elif runs > 1: runs -= 1` (the trial reserved on the last call for a tuned version), granting an extra last-round alternative try-out relative to coach5, whereas `tried` sizing and lines 6, 8, and 10 minus-tools keep their trial reservations unchanged.",
+    "where": "alternatives_allowed",
+    "how_to_fix": "Keep alternatives_allowed() identical to coach5 so removing tools does not change search's trial allocation."
+  },
+  {
+    "version": "line2-minus-prompt",
+    "rule": 2,
+    "severity": "must fix",
+    "what": "take() calls `parse_files(reply or \"\")` and then `loose_solver(reply)` without guarding None; when api.ask() returns None, `loose_solver(None)` raises AttributeError on `reply.replace(...)`, silently dropping the unusable-reply note in real runs and crashing rehearse().",
+    "where": "take",
+    "how_to_fix": "Call `loose_solver(reply or \"\")` (or return the original unusable-reply note when `not (reply or \"\").strip()`)."
+  },
+  {
+    "version": "line3-minus-prompt",
+    "rule": 1,
+    "severity": "judgement",
+    "what": "scoring_evidence() (and its call to to_json, which was settled as prompt) is kept as tools even though it only inspects api.try_out results against practice answers to summarize full/partial/zero counts and differing full-score IDs (prompt).",
+    "where": "scoring_evidence, improve",
+    "how_to_fix": "Remove scoring_evidence() and its call in improve() from line3-minus-prompt."
+  },
+  {
+    "version": "line3-minus-tools",
+    "rule": 2,
+    "severity": "judgement",
+    "what": "scoring_evidence() was removed as tools, stripping a prompt-level summary of api.try_out results against practice answers.",
+    "where": "scoring_evidence, describe",
+    "how_to_fix": "Restore scoring_evidence() and its call in describe() in line3-minus-tools."
+  },
+  {
+    "version": "line4-minus-prompt",
+    "rule": 1,
+    "severity": "judgement",
+    "what": "standing() keeps the partial-credit and differing-full-score notices as tools, even though they only summarize api.try_out results against practice answers (prompt).",
+    "where": "standing",
+    "how_to_fix": "Remove both result-summary blocks from standing() in line4-minus-prompt, leaving only describe() and run_notes()."
+  },
+  {
+    "version": "line4-minus-prompt",
+    "rule": 6,
+    "severity": "small",
+    "what": "`\"Some of these earned part of the points.\"` has a dangling reference `\"these\"` because the `\"Not fully solved: ...\"` list it originally referred to was removed.",
+    "where": "standing",
+    "how_to_fix": "Remove the partial-credit block from standing() (or reword `\"these\"` if kept)."
+  },
+  {
+    "version": "line4-minus-search",
+    "rule": 6,
+    "severity": "small",
+    "what": "Prompt text in standing() contains a search-and-replace typo: `\"alone does not show_solver that a rule is wrong.\"`.",
+    "where": "standing",
+    "how_to_fix": "Change `show_solver` back to `show` inside that string literal."
+  },
+  {
+    "version": "line4-minus-search",
+    "rule": 1,
+    "severity": "judgement",
+    "what": "Empty-reply recovery via `brief` (halving SHOWN_CHARS, dropping other, trimming findings, and adding an economy notice) is kept in minus-search and removed in minus-prompt, whereas reacting to failed calls is failure-handling (search), though the empty reply still costs its call and adds a note.",
+    "where": "improve",
+    "how_to_fix": "If empty-reply recovery is treated as search, remove `brief` from line4-minus-search and restore it in line4-minus-prompt."
+  },
+  {
+    "version": "line4-minus-tools",
+    "rule": 2,
+    "severity": "judgement",
+    "what": "The partial-credit and differing-full-score result summaries were removed from standing() as tools, dropping prompt-level scoring feedback.",
+    "where": "standing",
+    "how_to_fix": "Restore both scoring-summary blocks in standing() in line4-minus-tools."
+  },
+  {
+    "version": "line6-minus-search",
+    "rule": 3,
+    "severity": "must fix",
+    "what": "experiment() still calls try_rival() -> measure() -> api.try_out() to score an explore.py-tuned options.py and replace entry['files'] when it scores higher (even after the final call), and EXPLORE/LAST still ask the model to tune options.py. This violates Rule 3's single-draft-per-call loop and breaks parity with lines 1, 5, 8, and 9 minus-search.",
+    "where": "experiment, try_rival, EXPLORE, LAST",
+    "how_to_fix": "Keep experiment() running explore.py only for its printed output when api.calls_left > 0, remove try_rival() and options.py replacement from experiment(), and remove options.py tuning text from EXPLORE and LAST."
+  },
+  {
+    "version": "line8-minus-prompt",
+    "rule": 1,
+    "severity": "judgement",
+    "what": "show_alternatives() is kept as tools even though it only formats up to 3 differing full-score answers from api.try_out results (prompt).",
+    "where": "show_alternatives, standing",
+    "how_to_fix": "Remove show_alternatives() and its call in standing() from line8-minus-prompt."
+  },
+  {
+    "version": "line8-minus-tools",
+    "rule": 2,
+    "severity": "judgement",
+    "what": "show_alternatives() was removed as tools, stripping prompt-level examples of differing full-score answers.",
+    "where": "show_alternatives, standing",
+    "how_to_fix": "Restore show_alternatives() and its call in standing() in line8-minus-tools."
+  },
+  {
+    "version": "line9-minus-prompt",
+    "rule": 2,
+    "severity": "small",
+    "what": "When a reply sends only probe.py, judge() reuses base's cached score (`main['score'] >= 0`), so `scored` is non-empty while `any(a is best for a in scored)` is False; improve() then emits a misleading dropped-attempt note even though no new solver was sent.",
+    "where": "improve",
+    "how_to_fix": "Filter `scored = [a for a in made if a['score'] >= 0 and (a['sent'] or a['variant'])]` (or set `note = \"\"` on probe-only replies)."
+  },
+  {
+    "version": "line10-minus-prompt",
+    "rule": 1,
+    "severity": "judgement",
+    "what": "scoring_facts() is kept as tools even though it only tallies api.try_out scores for answers equal to versus differing from practice answers (prompt).",
+    "where": "scoring_facts, tool_output",
+    "how_to_fix": "Remove scoring_facts() and its call in tool_output() from line10-minus-prompt."
+  },
+  {
+    "version": "line10-minus-tools",
+    "rule": 2,
+    "severity": "judgement",
+    "what": "scoring_facts() was removed as tools, stripping prompt-level scoring-pattern feedback.",
+    "where": "scoring_facts, describe",
+    "how_to_fix": "Restore scoring_facts() (and a helper reading scored answers from state['attempts']) and its call in describe() in line10-minus-tools."
+  }
+]

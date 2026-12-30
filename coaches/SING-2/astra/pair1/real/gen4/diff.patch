@@ -1,0 +1,491 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -46,6 +46,19 @@
+ Include a short module docstring describing the core algorithm, assumptions,
+ and most important remaining weakness for the next engineer.
+ """
++
++VARIANTS = """There is spare practice evaluation budget. If you face a genuine
++algorithmic uncertainty, implement up to two alternative policies in the
++same source. Use exactly this top-level line in solve.py:
++POLICY = 0  # alternatives: 1,2
++Use only 1 if there is just one alternative. The evaluator changes the
++integer before running the program. Each policy must be independently
++competitive under the same resource limits. Explain the policies briefly
++in the module docstring. Put your strongest prediction at 0. Good contrasts
++test different assumptions, constructions, inference rules, search moves
++or allocations of computation. Avoid arbitrary constant sweeps. Share
++implementation where possible. Omit the marker if a single approach is
++clearly preferable or extra branches would compromise correctness."""
+ 
+ IMPROVER = """You are improving a Python program that uses a language model (you)
+ to build puzzle solvers. The new program competes with its predecessor on
+@@ -192,7 +205,22 @@
+                 # Match whole lines, including an edit at the start of a file.
+                 src = "\n" + src
+                 if src.count("\n" + old) != 1:
+-                    return None, "Old lines not unique or missing: " + clip(old, 400)
++                    # A common transcription error loses indentation on the
++                    # first line only. Recover only with unique exact context
++                    # and an unchanged first line on both sides of the edit.
++                    first, sep, tail = old.partition("\n")
++                    start, _, rest = new.partition("\n")
++                    if (not sep or not first.strip() or start != first
++                            or len(tail.strip()) < 35):
++                        return None, "Old lines not unique or missing: " + clip(old, 400)
++                    pattern = r"(?m)^([ \t]*)" + re.escape(first.lstrip(" \t") + "\n" + tail)
++                    matches = list(re.finditer(pattern, src))
++                    if len(matches) != 1:
++                        return None, "Old lines not unique or missing: " + clip(old, 400)
++                    corrected = matches[0][1] + first.lstrip(" \t") + "\n"
++                    old, new = corrected + tail, corrected + rest
++                    if src.count("\n" + old) != 1:
++                        return None, "Ambiguous edit: " + clip(old, 300)
+                 trial[name] = src.replace("\n" + old, "\n" + new, 1)[1:]
+     else:
+         blocks = re.findall(r"```(?:python|py)?[ \t]*\n(.*?)\n```", s, re.S)
+@@ -238,22 +266,120 @@
+     if not n or not trials:
+         return [], [], [], order, sizes
+     hold = 0
+-    if n >= 10 and trials >= 5*slots + 6:
+-        hold = min(max(3, n//4), trials//(2*slots))
++    if n >= 8 and trials >= 5*slots + 6:
++        hold = min(max(2, (n+2)//3), trials//(2*slots))
+     hidden = order[:hold]
+     rest = spread(order[hold:], sizes, rng)
+-    # Reserve a common blind comparison for every draft. On large datasets
+-    # leave roughly half the budget for selection, with a broad development
+-    # panel and two successive opportunities to diagnose generalization.
++    # On large sets reserve additional unexposed cases for a final race
++    # between close contenders. Do not put them in example prompts.
+     width = min(len(rest), max(1, trials//slots - hold))
++    if width >= 32 and len(rest) > width:
++        width = max(24, 4*width//5)
+     fresh = min(2*width//5, max(0, width-6)) if calls >= 3 else 0
+     wave = rest[:fresh]
+-    visible = rest[fresh:]
+-    return visible[:width-fresh], wave, hidden, visible, sizes
++    visible = rest[fresh:width]
++    # The extra blind cases are optional. Keep them separate from the
++    # guaranteed panel in the caller's trial accounting.
++    return visible[:], wave, hidden, visible, sizes
+ 
+ 
+ def candidate(files, label):
+     return dict(files=files, label=label, results={}, errors=[], log="", missing=set())
++
++
++def policies(files):
++    """Expand only explicitly marked, literal, top-level policy assignments."""
++    src = files.get("solve.py", "")
++    pattern = r"(?m)^POLICY[ \t]*=[ \t]*([012])[ \t]*#[ \t]*alternatives:[ \t]*(1(?:[ \t]*,[ \t]*2)?)[ \t]*$"
++    matches = list(re.finditer(pattern, src))
++    if len(matches) != 1:
++        return []
++    m = matches[0]
++    try:
++        line = src.count("\n", 0, m.start()) + 1
++        nodes = [x for x in ast.parse(src).body
++                 if isinstance(x, ast.Assign) and x.lineno == line
++                 and len(x.targets) == 1 and isinstance(x.targets[0], ast.Name)
++                 and x.targets[0].id == "POLICY"
++                 and isinstance(x.value, ast.Constant)
++                 and type(x.value.value) is int]
++        if len(nodes) != 1:
++            return []
++    except Exception:
++        return []
++    out = []
++    for value in ["0"] + [x.strip() for x in m[2].split(",")]:
++        if value == m[1]:
++            continue
++        changed = dict(files)
++        changed["solve.py"] = src[:m.start(1)] + value + src[m.end(1):]
++        if not check(changed):
++            out.append((value, changed))
++    return out
++
++
++def policy_id(d):
++    match = re.search(r"(?m)^POLICY[ \t]*=[ \t]*([012])[ \t]*#[ \t]*alternatives:",
++                      d["files"].get("solve.py", ""))
++    return match[1] if match else ""
++
++
++def signature(x):
++    """Bounded structural features for finding comparable inputs."""
++    features = set()
++    queue = collections.deque([("$", x, 0)])
++    for _ in range(64):
++        if not queue:
++            break
++        path, obj, depth = queue.popleft()
++        kind = type(obj).__name__
++        features.add((path, kind))
++        if isinstance(obj, (list, tuple, str, dict)):
++            n = len(obj)
++            features.add((path, kind, n.bit_length()))
++            if n <= 8:
++                features.add((path, kind, "exact", n))
++        if depth >= 3:
++            continue
++        if isinstance(obj, dict):
++            for key in sorted(obj, key=str)[:12]:
++                queue.append((path+"."+str(key)[:50], obj[key], depth+1))
++        elif isinstance(obj, (list, tuple)) and obj:
++            for j in sorted({0, len(obj)//2, len(obj)-1}):
++                queue.append((path+"[]", obj[j], depth+1))
++        elif isinstance(obj, str) and len(obj) <= 20:
++            features.add((path, "token", obj))
++        elif type(obj) in (int, float):
++            features.add((path, "sign", (obj > 0)-(obj < 0)))
++            if type(obj) is int:
++                features.add((path, "bits", abs(obj).bit_length()))
++    return features
++
++
++def matched_controls(practice, failures, successes, sizes):
++    """Pair failures with structurally similar successes for causal diagnosis."""
++    if not failures or not successes:
++        return []
++    cache = {}
++    def features(i):
++        if i not in cache:
++            cache[i] = signature(practice[i]["puzzle"])
++        return cache[i]
++    available = set(successes)
++    pairs = []
++    for i in failures[:6]:
++        if not available:
++            break
++        a = features(i)
++        def distance(j):
++            b = features(j)
++            overlap = len(a & b)/max(1, len(a | b))
++            scale = abs(math.log((sizes[i]+1)/(sizes[j]+1)))
++            return (1-overlap + .16*min(3., scale), j)
++        j = min(available, key=distance)
++        available.remove(j)
++        pairs.append((i, j))
++    return pairs
+ 
+ 
+ def extend(d, practice, indices, api):
+@@ -331,6 +457,9 @@
+         s += f", {len(d['missing'])} missing results counted as zero"
+     if d["errors"]:
+         s += "\nError: " + clip(d["errors"][0], 1000)
++    chosen = policy_id(d)
++    if chosen:
++        s += ", active POLICY=" + chosen
+     if strategy(d):
+         s += "\nMethod: " + strategy(d)
+     return s
+@@ -520,8 +649,35 @@
+                      "A small gap to this choice favors a new mechanism over routing.")
+     if best["log"] and best["errors"]:
+         parts.append("Leader log tail\n" + best["log"])
+-    for d in others[-5:]:
+-        parts.append(summary(d, panel, sizes))
++    # Report the effects of each controlled comparison, including failed
++    # hypotheses. Distinguish shared implementations from independent ideas.
++    families = collections.defaultdict(list)
++    for d in pool:
++        families[d.get("family", d["label"])].append(d)
++    for family, members in families.items():
++        if len(members) < 2:
++            continue
++        anchor = next((d for d in members if d.get("primary")), members[0])
++        lines = ["Controlled policy comparisons for " + family +
++                 ". These share code and are correlated."]
++        for d in members:
++            if d is anchor:
++                continue
++            gain, wins, losses = paired(anchor, d, panel)
++            delta = mean(d,panel)-mean(anchor,panel)
++            lines.append(f"{d['label']} vs {anchor['label']}: "
++                         f"mean change {delta:+.4f}, wins/losses {len(wins)}/{len(losses)}, "
++                         f"total gains {gain:.3f}, total losses {gain-delta*len(panel):.3f}.")
++        parts.append("\n".join(lines))
++    described = {best.get("family", best["label"])}
++    for d in sorted(others, key=lambda x: rank(x,panel), reverse=True):
++        family = d.get("family", d["label"])
++        if family not in described or d["errors"]:
++            parts.append(summary(d, panel, sizes))
++            described.add(family)
++        else:
++            parts.append(f"{d['label']} mean {mean(d,panel):.5f}, "
++                         f"active POLICY={policy_id(d)}")
+     rival = None
+     wins, losses = [], []
+     if others:
+@@ -563,12 +719,22 @@
+             groups.insert(3, improved)
+     # Nearby successes make useful controls for diagnosing a failed assumption.
+     solved = [i for i in panel if score(best,i) >= .999999]
+-    controls = []
+-    if solved:
+-        for i in common[:5]:
+-            controls.append(min(solved, key=lambda j: abs(sizes[i]-sizes[j])))
+-    groups.insert(4, controls)
++    # For graded tasks a high-scoring control is informative even when no
++    # output is perfect. Keep controls disjoint from the failure sample.
++    if not solved and len(panel) >= 4:
++        top = sorted(panel, key=lambda i: -score(best,i))[:max(1,len(panel)//4)]
++        solved = [i for i in top if score(best,i) > mean(best,panel)+.03]
++    hard = [i for i in interleave([fresh, common, wins, zeros, partial])
++            if i not in solved]
++    pairs = matched_controls(practice, hard, solved, sizes)
++    if pairs:
++        parts.append("Nearby lower/higher scoring inputs by structure and scale: " +
++                     ", ".join(f"#{i}/#{j}" for i,j in pairs) +
++                     ". Compare their decisive differences. Similarity is approximate.")
++        groups.insert(2, [j for i,j in pairs])
+     order = list(interleave(groups))
++    if pairs:
++        order = list(dict.fromkeys([pairs[0][0], pairs[0][1]] + order))
+     contain = [best] + ([rival] if rival and not independent else [])
+     if len(pool) > 1 and not independent:
+         comparison = previous if last is best else last
+@@ -579,10 +745,21 @@
+         parts.append("DIAGNOSTIC CASES with actual submissions\n" + text)
+     if rival and not independent:
+         parts.append(difference(best, rival, 15000))
+-    if not independent and pool[-1] is not best and pool[-1] is not rival:
+-        last = pool[-1]
+-        parts.append("Latest unsuccessful direction. Diagnose before reusing.\n" +
+-                     difference(best, last, 3800))
++    if not independent:
++        # A one-line policy diff must not hide a genuinely different
++        # algorithm with transferable strengths.
++        covered = {d.get("family", d["label"]) for d in (best, rival) if d}
++        distinct = [d for d in others if d.get("family", d["label"]) not in covered]
++        if distinct:
++            alt = max(distinct, key=lambda d: (paired(best,d,panel)[0], mean(d,panel)))
++            gain, wins, losses = paired(best, alt, panel)
++            if wins:
++                parts.append("Another algorithm wins on " +
++                             ", ".join(f"#{i}" for i in wins[:8]) + ".\n" +
++                             difference(best, alt, 9500))
++            elif pool[-1] is not best:
++                parts.append("Unsuccessful alternative. Diagnose before reusing.\n" +
++                             difference(best, alt, 3800))
+     return "\n\n".join(parts), shown
+ 
+ 
+@@ -644,7 +821,10 @@
+         # Supply an exclusion list and failure inputs without anchoring the
+         # challenger on implementation details or the previous predictions.
+         methods = []
+-        for d in pool:
++        by_family = {}
++        for d in sorted(pool, key=lambda x: rank(x,panel)):
++            by_family[d.get("family", d["label"])] = d
++        for d in by_family.values():
+             method = strategy(d)
+             if not method:
+                 try:
+@@ -771,7 +951,7 @@
+             return "salvage"
+     if not explored and remaining > 1 and mean(best,panel) < .98:
+         return "independent"
+-    if len(pool) >= 2:
++    if len({d.get("family", d["label"]) for d in pool}) >= 2:
+         gap = sum(max(score(d,i) for d in pool)-score(best,i)
+                   for i in panel)/len(panel)
+         deficit = 1-mean(best,panel)
+@@ -800,7 +980,7 @@
+     return s
+ 
+ 
+-def select_final(pool, panel, hidden, visible, practice, api):
++def select_final(pool, panel, hidden, visible, practice, api, untouched=()):
+     ranked = sorted(pool, key=lambda d: rank(d, panel), reverse=True)
+     if len(ranked) == 1:
+         return ranked[0]
+@@ -811,7 +991,8 @@
+     if len(ranked) == 1:
+         return ranked[0]
+     used = set(panel)
+-    extra = hidden + [i for i in visible if i not in used]
++    extra = list(dict.fromkeys(i for i in list(hidden)+list(untouched)+list(visible)
++                               if i not in used))
+     if not extra or api.trials_left < 2:
+         return ranked[0]
+     # Keep plausible challengers using uncertainty in paired differences.
+@@ -831,19 +1012,22 @@
+         width = min(len(plausible), max(2, api.trials_left//max(1,len(hidden))))
+         finalists = plausible[:width]
+ 
+-    blind = set(hidden)
++    blind = set(hidden) | set(untouched)
+     common = []
+     def key(d):
+-        # Earlier development cases informed repeated model decisions.
+-        # Give fresh evidence extra weight, without discarding paired scores.
+-        value = sum(score(d,i) for i in panel)
+-        weight = len(panel)
+-        for i in common:
+-            w = 1.75 if i in blind else 1.
+-            value += w*score(d,i)
+-            weight += w
+-        return (round(value/max(1,weight),10), not d["errors"],
+-                round(mean(d,common),10), rank(d,panel+common))
++        # Weight disjoint evidence more strongly while retaining the larger
++        # paired sample. Mildly discount leads driven by isolated outliers
++        # relative to the development incumbent.
++        all_ids = panel + common
++        weights = [1.65 if i in blind else 1. for i in all_ids]
++        total = sum(weights)
++        deltas = [score(d,i)-score(leader,i) for i in all_ids]
++        change = sum(w*x for w,x in zip(weights,deltas))/max(1.,total)
++        variance = sum(w*w*(x-change)**2 for w,x in zip(weights,deltas))
++        se = math.sqrt(variance)/max(1.,total)
++        value = change - .12*se
++        return (round(value,10), not d["errors"],
++                round(mean(d,common),10), rank(d,all_ids))
+ 
+     while len(finalists) > 1 and extra and api.trials_left >= len(finalists):
+         width = len(finalists)
+@@ -859,6 +1043,9 @@
+         finalists.sort(key=key, reverse=True)
+         if width > 2:
+             finalists = finalists[:max(2,(width+1)//2)]
++            # The reference for paired uncertainty must have observations
++            # on every future batch, even if the original leader was cut.
++            leader = finalists[0]
+     return max(finalists, key=key)
+ 
+ 
+@@ -877,6 +1064,9 @@
+     baseline = (len(files.get("solve.py", "")) > 220 and not check(files)
+                 and trials >= 10*(calls+1))
+     panel, wave, hidden, visible, sizes = partition(practice, calls, trials, baseline)
++    assigned = set(panel + wave + hidden + visible)
++    untouched = spread((i for i in range(len(practice)) if i not in assigned),
++                       sizes, random.Random(9713))
+     revealed = set()
+     pool = []
+     best = None
+@@ -919,7 +1109,7 @@
+             # If development is saturated, test genuinely unseen cases first.
+             # Stop only after checking available evidence for counterexamples.
+             seen = set(panel)
+-            unseen = wave + hidden + [i for i in visible if i not in seen]
++            unseen = wave + untouched + hidden + [i for i in visible if i not in seen]
+             if not unseen:
+                 break
+             # A perfect panel warrants a larger counterexample search.
+@@ -935,7 +1125,8 @@
+                 revealed = exposed
+                 for d in pool:
+                     d["fresh"] = set(revealed)
+-                visible += [i for i in wave + hidden if i in exposed]
++                visible += [i for i in wave + untouched + hidden if i in exposed]
++                untouched = [i for i in untouched if i not in exposed]
+                 wave = [i for i in wave if i not in exposed]
+                 hidden = [i for i in hidden if i not in exposed]
+                 best = max(pool, key=lambda d: rank(d,panel))
+@@ -953,6 +1144,7 @@
+                             revealed = set(batch)
+                             best["fresh"] = set(batch)
+                             visible = batch + [i for i in visible if i not in revealed]
++                            untouched = [i for i in untouched if i not in revealed]
+                             wave = [i for i in wave if i not in revealed]
+                             hidden = [i for i in hidden if i not in revealed]
+                             note = "A broader counterexample search found failures."
+@@ -971,6 +1163,16 @@
+             pool[-1]["salvaged"] = True
+         prompt, base = request(world, practice, visible, files, best, pool,
+                                panel, sizes, stage, note)
++        # Each extra policy must pay for its entire paired development and
++        # blind comparison, including future waves. Protect all model calls.
++        cost = len(panel)+len(wave)+len(hidden)
++        committed = remaining*len(panel) + (len(pool)+remaining)*(len(wave)+len(hidden))
++        spare = max(0, api.trials_left-committed)
++        capacity = min(2, spare//max(1,cost)) if panel else 0
++        if capacity and stage not in ("repair", "salvage"):
++            prompt += "\n\n" + VARIANTS
++            if capacity == 1:
++                prompt += "\nThere is room for just one alternative. Use alternatives: 1."
+         try:
+             reply = api.ask(prompt)
+         except Exception as exc:
+@@ -1003,13 +1205,47 @@
+             note = "Raw challenger crashed. Backup was tested. Original error:\n" + error
+         else:
+             note = ""
+-        d["fresh"] = set(revealed)
+-        d["stage"] = stage
+-        if stage == "salvage":
+-            d["salvaged"] = True
+-        pool.append(d)
++        family = f"Draft {turn+1}"
++        d["primary"] = True
++        active = policy_id(d)
++        if active:
++            d["label"] = family + " policy " + active
++        members = [d]
++        if capacity and d["files"] == draft and mean(d,panel) < .999999:
++            for value, variant in policies(draft):
++                if len(members)-1 >= capacity:
++                    break
++                if any(x["files"] == variant for x in pool+members):
++                    continue
++                # Recompute after possible recovery probes, failed calls
++                # and previous variants. Never borrow from a future wave.
++                future = remaining-1
++                reserve = (future*len(panel) +
++                           (len(pool)+len(members)+future)*(len(wave)+len(hidden)))
++                if api.trials_left < reserve + cost:
++                    break
++                alt = candidate(variant, family + " policy " + value)
++                extend(alt, practice, panel, api)
++                members.append(alt)
++        for member in members:
++            member["fresh"] = set(revealed)
++            member["stage"] = stage
++            member["family"] = family
++            if stage == "salvage":
++                member["salvaged"] = True
++        # The final member represents this call for stage selection and
++        # regression examples. Keep all tested policies eligible for blind
++        # selection, since a development winner can be noisy.
++        members.sort(key=lambda x: rank(x,panel))
++        d = members[-1]
++        pool.extend(members)
+         best = max(pool, key=lambda x: rank(x,panel))
+         note += "\n" + compare_note(previous, d, best, panel)
++        if len(members) > 1:
++            note += ("\nThis call tested shared-code alternatives. "
++                     "Preserve useful mechanisms and investigate what explains "
++                     "their paired differences. The active integer in the "
++                     "source identifies the measured implementation.")
+         if d["errors"] and d is not best:
+             note += "\nFailed challenger error:\n" + d["errors"][0]
+             if d["log"]:
+@@ -1018,7 +1254,8 @@
+         return files
+     if not panel or not best["results"]:
+         return best["files"]
+-    return select_final(pool, panel, wave + hidden, visible, practice, api)["files"]
++    return select_final(pool, panel, wave + hidden, visible, practice, api,
++                        untouched)["files"]
+ 
+ 
+ def record_digest(record):
+@@ -1062,8 +1299,11 @@
+ limitation in the actual search or evidence flow. Consider the opportunity
+ cost of each call, independence of algorithms, diagnosis of failures and
+ generalization of selection. Make a few coherent high-impact improvements.
+-Trace budgets and interfaces carefully. Prefer exact replacement blocks
+-for localized changes to keep the response short and complete."""
++Trial rows may be probes, panel extensions or policies sharing source.
++Avoid inferring algorithm quality from unpaired means. Trace reservations
++for future calls, blind comparisons and optional variants on both small
++and large practice sets. Preserve future rewriting. Prefer short exact
++replacement blocks with unique context and original indentation."""
+         else:
+             task = """Independently review this proposed successor. Trace improve and
+ rewrite through ordinary, malformed, empty, large and budget-limited cases.

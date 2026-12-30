@@ -1,0 +1,183 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -2,9 +2,9 @@
+ 
+ improve() builds a solver for a world in a chain of sessions: a first draft, then refinements of the best one. Every
+ refinement sees scores, failures with tracebacks, processor times, the notes and rival drafts of earlier sessions,
+-and the output of experiments (explore.py) that earlier sessions asked for. A session may send rival settings
+-(options_b.py, ...) with its solver, and its experiment may write a tuned options.py; spare trials decide between
+-them. A draft without failures gets one review.
++and the source and output of experiments (explore.py) that earlier sessions asked for. A session may send rival
++settings (options_b.py, ...) with its solver, and its experiment may write a tuned options.py; spare trials decide
++between them. A draft without failures gets one review.
+ rewrite() writes the next improver: draft, smoke test with a fake api, review. Only a version that runs is returned.
+ """
+ 
+@@ -56,6 +56,11 @@
+   Between rules that fit equally well, prefer the simpler one that agrees with the description.
+ - New puzzles may contain cases the practice puzzles lack. Handle them in the most plausible way.
+ - If answers can be checked or valued by a rule, code that rule and have the solver verify its own answer.
++- Work out how answers are scored: whether only one answer counts, any valid one does, or better ones earn more.
++  Where scores of submitted answers are shown, they are evidence for this. Aim at the score, not at the looks of
++  the practice answers.
++- If something hidden has to be inferred from examples inside a puzzle, enumerate the hypotheses consistent with
++  them, the simplest first, and answer with what the most plausible ones agree on.
+ - Prefer exact and efficient algorithms. Where search is needed, keep the best answer so far and return it at
+   about 1.5 seconds of processor time. Catch exceptions and return a well-formed best guess: where partial
+   credit exists, any plausible answer beats none. Call traceback.print_exc() whenever you catch an unexpected
+@@ -73,8 +78,10 @@
+ EXPLORE = f"""
+ You cannot run anything yourself, but you may add a file explore.py. It is not part of the solver. It is run
+ once, for at most {EXPLORE_SECONDS} seconds in all, next to your solver files (so `from solve import solve` works) and
+-to practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}. The next session, which improves on
+-your work, sees the first and last few thousand characters it prints. Use it to settle what you are unsure of:
++to practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}. Also there is scored.json, a list of
++{{"draft", "id", "submitted", "score"}} with the answers of all drafts so far, yours included, and what they earned. It
++helps to find out how answers are scored. The next session, which improves on your work, sees the source of the
++experiment and the first and last few thousand characters it prints. Use it to settle what you are unsure of:
+ test rival hypotheses over all practice puzzles, print the counterexamples, compare parameters, or compare the solver
+ with a slow but certain method on small puzzles you generate. Print the most important findings first, briefly, and
+ guard each experiment with try/except so that one failure spares the others. Print each finding as soon as you have
+@@ -93,14 +100,14 @@
+ This is the last session: nobody will see the output of an experiment or repair a mistake. Deliver the most reliable
+ solver you can, and go through its code once more for slips before you send it. Do not write explore.py, with one
+ exception: if the solver imports constants from options.py that are worth tuning, explore.py may search for better
+-ones. It runs once for at most {EXPLORE_SECONDS} seconds next to the solver files and practice.json (a list of
+-{{"id", "puzzle", "answer"}}) and writes a complete new options.py to the current folder, which is kept if it scores
+-better on the practice puzzles.
++ones. It runs once for at most {EXPLORE_SECONDS} seconds next to the solver files, practice.json (a list of
++{{"id", "puzzle", "answer"}}) and scored.json (a list of {{"draft", "id", "submitted", "score"}} for all drafts so far),
++and writes a complete new options.py to the current folder, which is kept if it scores better on the practice puzzles.
+ """
+ 
+ STUCK = """
+-The latest draft did not beat the best one. Do not repeat its attempt: question the reading of the rules that the
+-drafts share, look for what the failures have in common, and consider a different method.
++The latest draft brought no progress over the earlier ones. Do not repeat its attempt: question the reading of the
++rules that the drafts share, look for what the failures have in common, and consider a different method.
+ """
+ 
+ REVIEW = """
+@@ -153,7 +160,7 @@
+     drafts, clock = [], [0.0]
+     reviewed = False
+ 
+-    replies = [api.ask(request + (EXPLORE if api.calls_left > 1 else LAST))]
++    replies = [api.ask(request + closing(api, False))]
+     for _ in range(20):
+         broken = []
+         for reply in replies:
+@@ -180,13 +187,26 @@
+                            "Write a better version of it. The draft:\n" + show(best["files"]))
+             if perfect:
+                 prompt += "\n" + REVIEW
+-            elif best is not drafts[-1]:
++            elif not broken and no_progress(drafts):
+                 prompt += "\n" + STUCK
+         prompt += describe_broken(broken)
+-        prompt += "\n" + (EXPLORE if api.calls_left > 1 and not perfect else LAST)
++        prompt += "\n" + closing(api, perfect)
+         replies = [api.ask(prompt)]
+     best = pick(drafts)
+     return best["files"] if best else files
++
++
++def closing(api, perfect):
++    """The end of a request, written before the call is counted."""
++    after = api.calls_left - 1
++    if after <= 0 or perfect:
++        return LAST
++    return EXPLORE + f"\nSessions left after this one: {after}.\n"
++
++
++def no_progress(drafts):
++    """Whether the latest draft failed to beat all earlier ones. A tie is no progress either."""
++    return len(drafts) > 1 and drafts[-1]["score"] <= max(d["score"] for d in drafts[:-1]) + 1e-6
+ 
+ 
+ def take(reply, files, drafts, tested, practice, api, clock):
+@@ -200,7 +220,8 @@
+     # until a draft has been shown to a session, replies start from the original files, later ones from the best
+     start = base["files"] if base and base.get("described") else files
+     if explore and not changed and not variants and base and base.get("described"):
+-        experiment(base, explore, tested, practice, api, clock)  # an experiment alone still tells something
++        # an experiment alone still tells something
++        experiment(base, explore, drafts, tested, practice, api, clock)
+         return "it held an experiment but no solver"
+     if not changed and not (variants and "options.py" in start):
+         return "no files found in the required form"
+@@ -210,7 +231,8 @@
+         return problem
+     if api.trials_left < len(tested):
+         return "no trials left"
+-    entry = {"number": len(drafts) + 1, "notes": clip(reply.split("=== FILE:")[0].strip(), 4000), "explored": ""}
++    entry = {"number": len(drafts) + 1, "notes": clip(reply.split("=== FILE:")[0].strip(), 4000), "explored": "",
++             "explore": ""}
+     entry.update(measure(draft, tested, api))
+     drafts.append(entry)
+     try:
+@@ -219,7 +241,7 @@
+         traceback.print_exc()
+     if explore:
+         try:
+-            experiment(entry, explore, tested, practice, api, clock)
++            experiment(entry, explore, drafts, tested, practice, api, clock)
+         except Exception:
+             traceback.print_exc()
+     return None
+@@ -260,16 +282,27 @@
+     return said
+ 
+ 
+-def experiment(entry, explore, tested, practice, api, clock):
++def experiment(entry, explore, drafts, tested, practice, api, clock):
+     """Run the experiment sent with a draft. If it wrote a new options.py, try that too."""
+     before = entry["files"].get("options.py")
+     if api.calls_left <= 0 and before is None:
+         return  # nobody would see the output
+-    printed, tuned = run_explore(entry["files"], explore, practice, clock)
++    printed, tuned = run_explore(entry["files"], explore, practice, scored_answers(drafts), clock)
+     entry["explored"] = clip((entry["explored"] + "\n" + printed).strip(), 16000)
++    entry["explore"] = explore
+     if before is not None and tuned and tuned.strip() and tuned.strip() != before.strip():
+         said = try_rival(entry, "options.py as tuned by explore.py", tuned, tested, api)
+         entry["notes"] += f"\n[Measured afterwards on the practice puzzles: {said}.]"
++
++
++def scored_answers(drafts):
++    """What every draft answered and earned, as JSON."""
++    try:
++        return json.dumps([{"draft": d["number"], "id": i, "submitted": (d["results"].get(i) or {}).get("submitted"),
++                            "score": s} for d in drafts for i, s in d["scores"].items()], default=str)
++    except Exception:
++        traceback.print_exc()
++        return "[]"
+ 
+ 
+ def pick(drafts):
+@@ -366,7 +399,8 @@
+             parts.append("Its source, for ideas worth taking over:\n" + quote(source))
+     for d in drafts:
+         if d["explored"]:
+-            parts.append(f"\nWHAT THE EXPERIMENT OF DRAFT {d['number']} PRINTED\n{d['explored']}")
++            parts.append(f"\nTHE EXPERIMENT OF DRAFT {d['number']}, which is not part of the solver:\n"
++                         f"{quote(clip(d['explore'], 8000))}\nWHAT IT PRINTED\n{d['explored']}")
+     return "\n".join(parts)
+ 
+ 
+@@ -443,13 +477,13 @@
+             return f.read() + ending
+ 
+ 
+-def run_explore(draft, explore, practice, clock):
++def run_explore(draft, explore, practice, scored, clock):
+     """Returns what the experiment printed, and options.py as it left it."""
+     if clock[0] > LOCAL_SECONDS:
+         return "", None
+     began = time.monotonic()
+     try:
+-        files = {**draft, "explore.py": explore, "practice.json": json.dumps(practice)}
++        files = {**draft, "explore.py": explore, "practice.json": json.dumps(practice), "scored.json": scored}
+         code = LIMITS % (EXPLORE_SECONDS, EXPLORE_SECONDS, 700, 700) + RUN_EXPLORE
+         fetch = {"options.py": None}
+         printed = clip(run_local(files, code, EXPLORE_SECONDS, fetch=fetch), 14000)

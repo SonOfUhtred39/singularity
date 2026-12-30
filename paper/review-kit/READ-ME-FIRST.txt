@@ -1,0 +1,22 @@
+REVIEW KIT - independent verification bundle for the published paper
+
+FOR THE HUMAN REVIEWER
+Read paper.pdf yourself first and write down anything that is unclear or that you don't believe. Then run the prompt below
+with all files in this folder attached. Your own notes matter as much as the model's.
+All sections, Part C ablations, Appendix A, and the public release link are filled in.
+
+PROMPT
+You are a tough but fair reviewer for a machine learning conference. Attached: the paper (paper.pdf), the rules that were
+written before the test, with all later changes dated (PROTOCOL.md), the scores (scores-opus.json, scores-astra.json, scores-part-c.json), the original
+coach (original-coach.py) and notes on related work (RELATED_WORK.md).
+Your job is to find what is wrong, not to be encouraging. Note that AIs wrote the draft and that GPT, possibly a relative of
+yours, is one of the two models tested. Don't let that sway you either way.
+1. Recalculate every number in the abstract, Tables 1-4, and Appendix A from the score files with your own code. List every mismatch.
+2. Compare the claims with PROTOCOL.md. Was any rule changed after scores were seen? Is anything in the paper not disclosed?
+3. Attack the main conclusion. Does the twin design really isolate recursion? What else could explain the result? Is the test
+   sharp enough to say what the paper says?
+4. Open every cited paper. Does it exist, are the authors right, and does it say what the draft claims? What important work is missing?
+5. Mark every sentence that claims more than the data shows, and suggest a replacement.
+6. Say what a first-time reader would not understand.
+Finish with: the three most serious problems, ranked; what must be fixed before publication; and accept, revise or reject.
+Separate what you checked from what you suspect.

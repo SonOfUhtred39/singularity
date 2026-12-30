@@ -1,0 +1,26 @@
+[
+ {
+  "line": "line3",
+  "name": "scoring_evidence",
+  "final_kind": "prompt",
+  "reason": "It only counts and lists api.try_out results for the model, like the other score summaries sorted as prompt."
+ },
+ {
+  "line": "line4",
+  "name": "standing",
+  "final_kind": "prompt",
+  "reason": "The partial-credit and differing-full-score notices are hints built from api.try_out results the model is shown anyway."
+ },
+ {
+  "line": "line8",
+  "name": "show_alternatives",
+  "final_kind": "prompt",
+  "reason": "It only picks a few examples from api.try_out results to show the model."
+ },
+ {
+  "line": "line10",
+  "name": "scoring_facts",
+  "final_kind": "prompt",
+  "reason": "It only tallies api.try_out scores for display and does no work beyond summarising those results."
+ }
+]

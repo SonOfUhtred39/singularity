@@ -1,0 +1,320 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -1,9 +1,10 @@
+ """An improver of programs.
+ 
+-improve() builds a solver for a world: two independent drafts side by side, then refinements of the best one. Every
+-request carries the evidence so far: scores by level, failures with processor time and errors, notes of earlier
+-sessions, and the output of an optional probe.py, a script the model may send along to test its ideas on all practice
+-puzzles. A reply may also hold alt_solve.py, a rival version that is scored with try-outs that would go unused.
++improve() builds a solver for a world in sessions that follow each other, so that every one after the first learns from
++real scores. Every request carries the evidence so far: scores by level, failures with processor time and errors, notes
++of earlier sessions, and the output of an optional probe.py, a script the model may send along to test its ideas on all
++practice puzzles and on all submissions so far with their scores. A reply may also hold rival versions of solve.py,
++which are scored with try-outs that would go unused.
+ rewrite() writes the next improver, and runs each candidate against a fake api before trusting it.
+ """
+ 
+@@ -30,8 +31,8 @@
+ PROBE = "probe.py"
+ PROBE_SECONDS = 60
+ PROBE_CHARS = 8_000
+-ALT = "alt_solve.py"
+-MEASURE_SECONDS = 90  # for all puzzles together; done at most once per refinement
++ALTS = ("alt_solve.py", "alt2_solve.py")
++MEASURE_SECONDS = 70  # for all puzzles together; done at most once per refinement
+ SLOW = 1.6  # processor seconds that come too close to the limit
+ SCRIPT_MEMORY = 700 * 1024 * 1024  # a script that takes more must not bring down the improver
+ SCRIPT_OUTPUT = 50 * 1024 * 1024
+@@ -73,17 +74,22 @@
+ 
+ {FORM}
+ 
+-You may also send a file {ALT}: a second version of solve.py that is scored on the practice puzzles on its own, in
+-the place of solve.py and next to the same other files. The better of the two is kept, and later sessions see both
+-scores. Use it when you are torn between two readings of the rules or two methods. It must define solve(puzzle) and
+-must not import solve. Say in the notes how the two differ. Leave it out if you have no real doubt.
++You may also send {ALTS[0]}, and even {ALTS[1]}: other versions of solve.py. Each is scored on the practice
++puzzles on its own, in the place of solve.py and next to the same other files, as long as try-outs are left. The best
++version is kept, and later sessions see all scores. Use them when you are torn between readings of the rules or
++between methods. Each must define solve(puzzle) and must not import solve; code that the versions share can go into
++another file that all of them import. Say in the notes how they differ. Leave them out if you have no real doubt.
+ """
+ 
+ PROBING = f"""
+-You may also send a file {PROBE}, which is not part of the solver. It is run once, for at most
+-{PROBE_SECONDS} seconds, in a directory with your solver files and practice.json, a list of all practice puzzles as
+-{{"id", "puzzle", "answer"}}. The next session sees the last {PROBE_CHARS} characters it prints. Use it to test
+-rival hypotheses on all practice puzzles, or to compare with the known answers. Print compactly, the most telling
++You may also send a file {PROBE}, which is not part of the solver. It is run once, after your versions have been
++scored, for at most {PROBE_SECONDS} seconds on 2 cores, in a directory with all the files you sent and two more:
++- practice.json, a list of all practice puzzles as {{"id", "puzzle", "answer"}};
++- attempts.json, a list of all versions scored so far, those of this reply last, as {{"session", "file", "score",
++  "results": [{{"id", "submitted", "score"}}]}}. "file" is the name the version was sent under. It shows what real
++  submissions earned, so you can test guesses at the scoring rule against it.
++The next session sees the last {PROBE_CHARS} characters it prints. Use it to test rival hypotheses on all practice
++puzzles, to compare with the known answers, or to compare methods and settings. Print compactly, the most telling
+ results last. The time the solver takes is measured anyway.
+ Send it in addition to a complete solver, not instead of one.
+ """
+@@ -91,14 +97,15 @@
+ LAST = f"""
+ 
+ This is the last session, so send a finished solver and no {PROBE}. If you have a promising but risky change, put the
+-safe version in solve.py and the risky one in {ALT}: both are scored, and the better one is final.
++safe version in solve.py and the risky one in {ALTS[0]}: both are scored if try-outs are left, and the better one is
++final.
+ """
+ 
+-ANGLES = [
+-    "\n\nWrite the first version. Put most of your care into finding the exact rules and following them faithfully.",
+-    "\n\nWrite the first version. Put most of your care into the strongest method for the hardest level, once the "
+-    "rules are clear, and into making good use of the time allowed.",
+-]
++FIRST = """
++
++Write the first version. Put most of your care into finding the exact rules and following them faithfully, then into
++a method strong enough for the hardest level. Later sessions will refine it with the scores in hand, so where the rules
++or the scoring stay unclear, let rival versions or a probe settle the question."""
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -134,7 +141,7 @@
+ # ---------------------------------------------------------------- building a solver
+ 
+ def improve(files, world, practice, api):
+-    state = {"best": None, "attempts": []}
++    state = {"best": None, "attempts": [], "session": 0}
+     try:
+         search(files, world, practice, api, state)
+     except Exception as exc:  # whatever happens, hand over the best solver so far
+@@ -143,58 +150,73 @@
+ 
+ 
+ def search(files, world, practice, api, state):
+-    tested = practice[:max(1, min(len(practice), api.trials_left // max(1, api.calls_left)))]
++    # one more run than there are calls, so that the last session can always have a rival scored
++    tested = practice[:max(1, min(len(practice), api.trials_left // (api.calls_left + 1)))]
+     request, shown = build_request(files, world, practice)
+     note = ""
+     while api.calls_left > 0 and api.trials_left >= len(tested):
+-        calls = api.calls_left
+-        probing = PROBING if calls > 1 else ""
+-        base = state["best"]["files"] if state["best"] else files
+-        if not state["attempts"] and not note and calls >= 3:
+-            replies = api.ask_many([request + probing + angle for angle in ANGLES]) or []
+-        else:
+-            if state["best"] and "measured" not in state["best"]:
+-                state["best"]["measured"] = measure(state["best"]["files"], tested)
+-            standing = describe(state, tested, shown) if state["best"] else ANGLES[0]
+-            last = "" if calls > 1 else LAST
+-            replies = [api.ask(request + probing + standing + note + last)]
+-        note = ""
+-        for k, reply in enumerate(replies):
+-            changed = solver_files(reply or "")
+-            probe = changed.pop(PROBE, None)
+-            alt = changed.pop(ALT, None)
+-            notes = notes_of(reply)
+-            if alt is not None and check({ALT: alt}):
+-                alt = None  # a broken alternative must not cost the main version
+-            if alt is not None and check(changed) and not check({**changed, "solve.py": alt}):
+-                changed["solve.py"], alt = alt, None  # nor a broken or missing main version the alternative
+-                notes = f"(Its solve.py was missing or broken, so {ALT} took its place.)\n{notes}"
+-            problem = check(changed)
+-            if problem and not (probe and not changed and state["best"]):
+-                note += unusable(reply, changed, problem)
+-                continue
+-            draft = {**base, **changed}
+-            output = run_probe(draft, probe, practice) if probe and api.calls_left > 0 else ""
+-            if not changed:  # only an experiment
+-                note += f"\n\nAN EXPERIMENT\nNotes: {notes}\nIt printed:\n{output}"
+-                continue
+-            if api.trials_left < len(tested):
+-                break
+-            try_draft(draft, notes, output, tested, api, state)
+-            ahead = len(replies) - k - 1 + api.calls_left  # main versions that still need their try-outs
+-            if alt is not None and api.trials_left >= len(tested) * (1 + ahead):
+-                notes = f"(This is the {ALT} of its session, now in the place of solve.py.)\n{notes}"
+-                try_draft({**draft, "solve.py": alt}, notes, "", tested, api, state, rival=True)
+-
+-
+-def try_draft(draft, notes, output, tested, api, state, rival=False):
+-    report = api.try_out(draft, [p["id"] for p in tested])
+-    scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+-    attempt = {"files": draft, "scores": scores, "report": report, "notes": notes, "probe": output,
+-               "score": sum(scores.values()) / len(tested)}
++        final = api.calls_left == 1
++        state["session"] += 1
++        best = state["best"]
++        if best and "measured" not in best:
++            best["measured"] = measure(best["files"], tested)
++        standing = describe(state, tested, shown) if best else FIRST
++        reply = api.ask(request + ("" if final else PROBING) + standing + note + (LAST if final else ""))
++        try:
++            note = take_reply(reply, best["files"] if best else files, practice, tested, api, state)
++        except Exception as exc:  # one bad reply must not cost the sessions that are left
++            print(f"a reply could not be used: {exc!r}")
++            note = f"\n\nAn earlier reply could not be tried: {clip(repr(exc), 1000)}"
++
++
++def take_reply(reply, base, practice, tested, api, state):
++    """Try what a reply holds. Returns a note for the next session, often empty."""
++    changed = solver_files(reply or "")
++    probe = changed.pop(PROBE, None)
++    if api.calls_left <= 0:
++        probe = None  # nobody would read its output
++    alts = {name: changed.pop(name) for name in ALTS if name in changed}
++    alts = {name: text for name, text in alts.items() if not check({name: text})}  # broken ones cost nothing else
++    sent = dict(alts)
++    notes = notes_of(reply)
++    if alts and check(changed):  # nor does a broken or missing main version cost its rivals
++        name = next(iter(alts))
++        repaired = {**changed, "solve.py": alts[name]}
++        if not check(repaired):
++            changed = repaired
++            del alts[name]
++            notes = f"(Its solve.py was missing or broken, so {name} took its place.)\n{notes}"
++    problem = check(changed)
++    if problem:
++        text = unusable(reply, changed, problem) if changed or not probe else f"\n\nAN EXPERIMENT\nNotes: {notes}"
++        if probe:
++            output = run_probe({**base, **sent}, probe, practice, state)
++            text += f"\nIts {PROBE}, run next to the earlier solver files, printed:\n{output}"
++        return text
++    draft = {**base, **changed}
++    try_draft(draft, notes, tested, api, state)
++    # keep a run for every main version still to come, and one for a rival in the last session
++    reserve = api.calls_left + 1 if api.calls_left else 0
++    for name, text in alts.items():
++        if text != draft.get("solve.py") and api.trials_left >= len(tested) * (1 + reserve):
++            try_draft({**draft, "solve.py": text}, notes, tested, api, state, role=name)
++    if probe:  # last, so that it can study the scores of this very session
++        output = run_probe({**draft, **sent}, probe, practice, state)
++        for attempt in state["attempts"]:
++            if attempt["session"] == state["session"]:
++                attempt["probe"] = output
++    return ""
++
++
++def try_draft(draft, notes, tested, api, state, role="solve.py"):
++    report = {"results": [], **(api.try_out(draft, [p["id"] for p in tested]) or {})}
++    scores = {r["id"]: r.get("score") or 0 for r in report["results"]}
++    attempt = {"files": draft, "scores": scores, "report": report, "notes": notes, "probe": "", "role": role,
++               "session": state["session"], "score": sum(scores.values()) / len(tested)}
+     state["attempts"].append(attempt)
+     best = state["best"]
+-    if best is None or attempt["score"] > best["score"] or (attempt["score"] == best["score"] and not rival):
++    if (best is None or attempt["score"] > best["score"]
++            or (attempt["score"] == best["score"] and role == "solve.py")):
+         state["best"] = attempt
+ 
+ 
+@@ -219,12 +241,16 @@
+ 
+ # ---------------------------------------------------------------- running things here
+ 
+-def run_probe(draft, probe, practice):
++def run_probe(files, probe, practice, state):
+     folder = tempfile.mkdtemp(prefix="probe_")
+     try:
+-        write_files(folder, {**draft, PROBE: probe})
++        write_files(folder, {**files, PROBE: probe})
+         with open(os.path.join(folder, "practice.json"), "w", encoding="utf-8") as f:
+             json.dump(practice, f)
++        scored = [{"session": a["session"], "file": a["role"], "score": a["score"],
++                   "results": a["report"]["results"]} for a in state["attempts"]]
++        with open(os.path.join(folder, "attempts.json"), "w", encoding="utf-8") as f:
++            json.dump(scored, f, default=str)
+         return run_script(folder, PROBE, PROBE_SECONDS)[1][-PROBE_CHARS:]
+     except Exception as exc:
+         return f"the probe could not be run: {exc!r}"
+@@ -367,18 +393,25 @@
+     return ", ".join(f"level {k}: {sum(v) / len(v):.2f}" for k, v in sorted(levels.items()))
+ 
+ 
++def origin(attempt):
++    text = f"session {attempt['session']}"
++    if attempt["role"] != "solve.py":
++        text += f", sent as {attempt['role']} and scored in the place of solve.py"
++    return text
++
++
+ def describe(state, tested, shown):
+     best = state["best"]
+     report = best["report"]
+-    parts = [f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1 on {len(tested)} practice puzzles "
+-             f"({by_level(best, tested)}). The draft:", show(best["files"]),
++    parts = [f"\n\nTHE BEST DRAFT SO FAR ({origin(best)}) scored {best['score']:.3f} out of 1 on {len(tested)} "
++             f"practice puzzles ({by_level(best, tested)}). The draft:", show(best["files"]),
+              f"Notes of the session that wrote it:\n{best['notes']}"]
+     if report.get("error"):
+         parts.append(f"First error: {clip(str(report['error']), 3000)}")
+     if report.get("log"):
+         parts.append(f"It printed: {clip(str(report['log']), 3000)}")
+     if best["probe"]:
+-        parts.append(f"Its {PROBE} printed:\n{best['probe']}")
++        parts.append(f"The {PROBE} of that session printed:\n{best['probe']}")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in best["scores"].items()}))
+     parts += timing(best.get("measured") or {})
+     parts += failures(best, tested, shown)
+@@ -390,8 +423,10 @@
+         parts.append("\nWrite a better version. First find out why points are lost: a wrong or missing rule, a bug, a "
+                      "weak method or lack of time. Tell answers that score 0, which are probably invalid or wrong, "
+                      "from those with partial credit, which are probably valid but not good enough. Trace a failed "
+-                     "puzzle by hand and go for the cause that costs the most points over all levels. If small "
+-                     "repairs have stopped helping, replace the method. Keep what works.")
++                     "puzzle by hand and go for the cause that costs the most points over all levels. Do not take the "
++                     "notes for granted: rules that failed puzzles contradict are wrong. If small repairs have "
++                     "stopped helping, or the method cannot reach the hardest level, replace it; a rival version "
++                     "lets you do that without risk. Keep what works.")
+     return "\n".join(parts)
+ 
+ 
+@@ -444,23 +479,30 @@
+ def others(state, tested):
+     best, parts = state["best"], []
+     rivals = [a for a in state["attempts"] if a is not best]
++    told = {best["session"]}  # versions of one session share their notes and probe
+ 
+     def gain(a):
+         return sum(max(0, s - best["scores"].get(i, 0)) for i, s in a["scores"].items())
+ 
+     for a in rivals:
+         better = [i for i, s in a["scores"].items() if s > best["scores"].get(i, 0) + 0.005]
+-        parts.append(f"\nANOTHER ATTEMPT scored {a['score']:.3f} ({by_level(a, tested)}). It did better than the best "
+-                     f"draft on: {json.dumps(better)}. First error: {clip(str(a['report'].get('error')), 800)}\n"
+-                     f"Its notes:\n{a['notes']}")
+-        if a["probe"]:
+-            parts.append(f"Its {PROBE} printed:\n{a['probe'][-4000:]}")
++        text = (f"\nANOTHER ATTEMPT ({origin(a)}) scored {a['score']:.3f} ({by_level(a, tested)}). It did better than "
++                f"the best draft on: {json.dumps(better)}. First error: {clip(str(a['report'].get('error')), 800)}")
++        if a["session"] in told:
++            text += "\nThe notes of its session are printed above."
++        else:
++            told.add(a["session"])
++            text += f"\nNotes of its session:\n{a['notes']}"
++            if a["probe"]:
++                text += f"\nThe {PROBE} of that session printed:\n{a['probe'][-PROBE_CHARS:]}"
++        parts.append(text)
+     if rivals:
+         rival = max(rivals, key=gain)
+         code = show(rival["files"])
+         if gain(rival) >= 0.5 and len(code) <= RIVAL_CHARS:
+-            parts.append(f"\nThe attempt that scored {rival['score']:.3f} has strengths the best draft lacks. Take over "
+-                         f"what is better in it. Its files:\n{code}\n(end of the other attempt)")
++            parts.append(f"\nThe attempt that scored {rival['score']:.3f} ({origin(rival)}) has strengths the best "
++                         f"draft lacks. Take over what is better in it. Its files:\n{code}\n"
++                         "(end of the other attempt)")
+     return parts
+ 
+ 
+@@ -506,7 +548,8 @@
+ 
+ GOOD = "notes\\n" + part("solve.py", SOLVER)
+ BROKEN = "notes\\n" + part("solve.py", "def solve(:\\n")
+-RICH = GOOD + part("alt_solve.py", "def solve(puzzle):\\n    return 1 // 0\\n") + part("probe.py", "print(1)\\n")
++RICH = (GOOD + part("alt_solve.py", "def solve(puzzle):\\n    return 1 // 0\\n") + part("alt2_solve.py", SOLVER)
++        + part("probe.py", "print(1)\\n"))
+ USELESS = part("improve.py", "x = 1\\n")
+ 
+ 

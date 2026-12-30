@@ -1,0 +1,95 @@
+{
+ "line1-minus-prompt": {
+  "improve.py": "9a5f8502322f70f1c6ab0347be7f047d688baec6a0d18fcad45448076615dd49"
+ },
+ "line1-minus-search": {
+  "improve.py": "b3f5b29da0a83e0467cb446cff6971b4c0d4ff913bc4391ad60abe721b75605c"
+ },
+ "line1-minus-tools": {
+  "improve.py": "e9b84cddd22bb69c27b11223f27cbb3f13a99872fe92770abcf69338983b3fe8"
+ },
+ "line2-minus-prompt": {
+  "improve.py": "94368dd94dc25480d743ca2c01dbb67d070f2697e01267ed8924cf787df625fa"
+ },
+ "line2-minus-search": {
+  "improve.py": "523c78165b34b173eafac69d1fd7b3f4cb3ddc4360c4d18085d2371bd3b827ee"
+ },
+ "line2-minus-tools": {
+  "improve.py": "8403823d505e153f9fa46e0f5e1afc69863a9fbedb578be1f848e8be3af039bc"
+ },
+ "line3-minus-prompt": {
+  "improve.py": "55636f1ee83134a94c642c802b75f4be80987c4c22fa88ef8d8cce46c383d1b6"
+ },
+ "line3-minus-search": {
+  "improve.py": "7062e9664cccb619872f21bee3c3bdd224ccc3e6999ee08d1e11a2c982ccb67e"
+ },
+ "line3-minus-tools": {
+  "improve.py": "cbf8c54cc03531911a765a4cb5dce8d9b72f6bb1bdc8251eb0883405becceca5"
+ },
+ "line4-minus-prompt": {
+  "improve.py": "f088e12c845458b887cb7f8718dca2bd8c654046aa5ba0294066be2d89c498a6",
+  "improve_tools.py": "3b0b3720ae32f48c37cc4706ccd7b5ef1dd808087db8578e1d72f390842bdf35"
+ },
+ "line4-minus-search": {
+  "improve.py": "7c4d28f4aec1288b6495c44ce37e412f3dcc562ab568eaa83e139b835f43eea0",
+  "improve_tools.py": "3b0b3720ae32f48c37cc4706ccd7b5ef1dd808087db8578e1d72f390842bdf35"
+ },
+ "line4-minus-tools": {
+  "improve.py": "5fb7cb8d8d36c175e5eecf7e068653ffafe7491540545ce1f2bdcc323e1ce563",
+  "improve_tools.py": "749af3447a29d1d529a98abac0c6068e94ebf28fb33dc08db3826ca18ac526b2"
+ },
+ "line5-minus-prompt": {
+  "improve.py": "b373610e8aca8d3a83b3556f3450cbba671120886a8d94a9a38a59c670fb44aa"
+ },
+ "line5-minus-search": {
+  "improve.py": "eefbd0b7632ff6cebcc7d7e7328a84c4af7d487cb4f186fc7056d3b10c5400fa"
+ },
+ "line5-minus-tools": {
+  "improve.py": "265df16a91cd62808cb8b70e3fec9bdac578c3d820445c325db7dcc42b08d5d4"
+ },
+ "line6-minus-prompt": {
+  "improve.py": "b7b4ae0c4dab432b50688260370e456f906232aae91efe52da61edff1830c4d1"
+ },
+ "line6-minus-search": {
+  "improve.py": "26725d6345ee814d75df2b85cf07d018bc1082e75bb1774e07e02b1ae93f07b7"
+ },
+ "line6-minus-tools": {
+  "improve.py": "af8e6005d320a5710d6bffcd42175e77b68102ba96c6957ecefbfd6af48bf91a"
+ },
+ "line7-minus-prompt": {
+  "improve.py": "27ff698e2d2b3959e3969055cd0f177b89d5be50b1da4c5e8a7e56766a47a435"
+ },
+ "line7-minus-search": {
+  "improve.py": "19900a0e22f594ae4a4874e4b420f908e7faf5396ea723eed2ab8b294fa3ed48"
+ },
+ "line7-minus-tools": {
+  "improve.py": "34ab67a8dbe2d42892337ae073c63175959352fe6d1b077e95c707ebb3d672f7"
+ },
+ "line8-minus-prompt": {
+  "improve.py": "ebc070d0abfb06383a717185d24be8eafa07c423cbe51f096f806f8dcc57799b"
+ },
+ "line8-minus-search": {
+  "improve.py": "6f54fc7cc194e1895dcfa5716a62246a0e5ff1fc8eded43e2a0e07f3bb3143d2"
+ },
+ "line8-minus-tools": {
+  "improve.py": "d6b3eccb925608eae35c04f37d124f740e535923292c114c2aeea3b8ef11945e"
+ },
+ "line9-minus-prompt": {
+  "improve.py": "af38c2427e1b3d4d402c46699d4bd345ebd732bcc4590779b77fc1f03f55025f"
+ },
+ "line9-minus-search": {
+  "improve.py": "16c0d42d64e06c9953c6063fd0a8ae6a7aaff56f2ba06112f98ceb8ffd7c8fbf"
+ },
+ "line9-minus-tools": {
+  "improve.py": "ab46b7e444de2be99ca27c29de168fea512a8856013ff74623e70ac284c610b3"
+ },
+ "line10-minus-prompt": {
+  "improve.py": "398a3113a03745477fe1ee28ad20fcc93a8ab179feb9f40d7207e374ed6707a6"
+ },
+ "line10-minus-search": {
+  "improve.py": "faa5d3d5eca8bf02e328c555f5277f0deaedccb3a104b1ef2712e28ed2419f87"
+ },
+ "line10-minus-tools": {
+  "improve.py": "618a091e15e9fa541e5e535954e87114a116405d4d9622d2076f922e05ded4e2"
+ }
+}

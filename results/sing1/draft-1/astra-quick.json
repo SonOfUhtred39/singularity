@@ -1,0 +1,55 @@
+{
+ "benchmark": "SING-1 draft",
+ "model": "astra",
+ "effort": "medium",
+ "size": "quick",
+ "climb": {
+  "generation": 1,
+  "rounds": [
+   {
+    "world": "lists",
+    "scores": {
+     "reigning": 0.275
+    },
+    "won": "reigning"
+   },
+   {
+    "world": "machine",
+    "scores": {
+     "reigning": 0.9666666666666666,
+     "challenger": 0.9833333333333334
+    },
+    "won": "challenger"
+   }
+  ]
+ },
+ "exam": {
+  "original": {
+   "gravity": [
+    1.0
+   ],
+   "cells": [
+    1.0
+   ]
+  },
+  "last": {
+   "gravity": [
+    1.0
+   ],
+   "cells": [
+    1.0
+   ]
+  }
+ },
+ "index": 100.0,
+ "power": 100.0,
+ "range": null,
+ "p": 1.0,
+ "calls": 27,
+ "failed_calls": 0,
+ "output_tokens": 281955,
+ "list_price_usd": null,
+ "hours_this_run": 1.23,
+ "sha256_of_question_seed": "a1b0d5d8d065c69c22b9ce3efccd0c32fc44f6a1d03f1cfad0ee5ca995bcb4a3",
+ "finished": "2026-12-26"
+}

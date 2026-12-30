@@ -1,0 +1,273 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -1,13 +1,16 @@
+ """An improver.
+ 
+ improve() builds a solver for a world: two independent drafts, then refinements of the best one. Every refinement
+-sees scores, failures with processor time and tracebacks, the notes and rival drafts of earlier sessions, and the
+-output of experiments (explore.py) that earlier sessions asked for. An experiment may also write tuned.py, a module
+-of settled switches, fitted constants or tables; it joins the solver if that raises the score. At the end a rival
+-draft is packed in as a backup that answers when the best one crashes, if the score does not suffer.
++sees scores, failures with processor time and tracebacks, a sweep over all practice puzzles that reveals slow cases and
++exceptions the solver swallowed, the notes and rival drafts of earlier sessions, and the output of experiments
++(explore.py) that earlier sessions asked for. An experiment may also write tuned.py, a module of settled switches,
++fitted constants or tables; it joins the solver if that raises the score. At the end a rival draft is packed in as a
++backup that answers when the best one crashes, if the score does not suffer.
+ rewrite() writes the next improver: draft, smoke test with a fake api, review. Only a version that runs is returned.
+ """
+ 
++import collections
++import concurrent.futures
+ import json
+ import os
+ import re
+@@ -24,6 +27,7 @@
+ RIVAL_CHARS = 40000  # room for the source of a rival draft
+ BROKEN_CHARS = 40000  # room for a reply that could not be used
+ EXPLORE_SECONDS = 90
++SWEEP_SECONDS = 45  # for running a draft on all practice puzzles here
+ LOCAL_SECONDS = 400  # own time for experiments and diagnosis, of the 10 minutes
+ TUNED = "tuned.py"  # what an experiment may write for the solver
+ TUNED_BYTES = 60000
+@@ -53,11 +57,12 @@
+ - First work out the exact rules. Check every hypothesis by hand against several practice answers, the harder
+   ones included, before you rely on it. The description may leave things out that only the answers reveal.
+ - Only general rules earn anything on new puzzles. Never store practice answers or special-case a practice puzzle.
+-- New puzzles may contain cases the practice puzzles lack. Handle them in the most plausible way.
++- New puzzles may contain cases the practice puzzles lack, and be somewhat larger. Handle them in the most plausible way.
+ - If answers can be checked or valued by a rule, code that rule and have the solver verify its own answer.
+ - Prefer exact and efficient algorithms. Where search is needed, keep the best answer so far and return it at
+   about 1.5 seconds of processor time, counted from a clock reading taken on entry to solve(). Catch exceptions and
+   return a well-formed best guess: where partial credit exists, any plausible answer beats none.
++- A reply that is cut off is lost, so send solve.py first, any experiment last, and keep both free of padding.
+ 
+ {FORM}
+ """
+@@ -189,6 +194,8 @@
+     """Try out the draft in a reply and add it to the drafts. Returns what was wrong with the reply, if anything."""
+     changed = parse_files(reply or "")
+     explore = changed.pop("explore.py", None)
++    if TUNED in changed and len(changed) > 1 and check({TUNED: changed[TUNED]}):
++        del changed[TUNED]  # the solver works without it
+     base = pick(drafts)
+     # drafts of the first round start from the original files, later ones from the best
+     start = base["files"] if base and base.get("described") else files
+@@ -410,19 +417,33 @@
+     unseen = [s for i, s in scores.items() if i not in shown]
+     if seen and unseen:
+         parts.append(f"Mean on the puzzles printed above: {mean(seen):.2f}, on the others: {mean(unseen):.2f}")
++    if len(drafts) > 1:
++        ideal = mean([max(d["scores"][i] for d in drafts) for i in scores])
++        if ideal > best["score"] + 1e-6:
++            parts.append(f"Taking the best of all drafts on each puzzle would score {ideal:.3f}. Work out why a rival "
++                         "wins where it does. Where a rule can value answers, a solver may also try both methods "
++                         "within its time and return the better answer.")
+ 
+     failed, count = [], [0] * 5
+     for n, p in enumerate(tested):
+         if scores[p["id"]] < 0.9999:
+             failed.append((count[n % 5], n % 5, n, p))
+             count[n % 5] += 1
++    failed = [f[3] for f in sorted(failed, key=lambda f: f[:3])]  # every level, the easiest first
++    failed_ids = {p["id"] for p in failed}
++    runs = sweep(best["files"], failed + [p for p in tested if p["id"] not in failed_ids], clock)
++    try:
++        parts.append(summarize(runs))
++    except Exception:
++        pass
+     if failed:
+         parts.append("\nSOME PUZZLES IT DID NOT FULLY SOLVE")
+-    failed = [f[3] for f in sorted(failed, key=lambda f: f[:3])]  # every level, the easiest first
+     room, printed = FAILED_CHARS, 0
+     for p in failed[:FAILED]:
+         block = (f"{show_puzzle(p)}\nthe draft said: {clip(said(best, p), 6000)}\n"
+-                 f"score: {scores[p['id']]:.2f}\n{diagnose(best['files'], p['puzzle'], clock)}")
++                 f"score: {scores[p['id']]:.2f}\n")
++        if runs.get(p["id"]):
++            block += "run again with a limit of 4 seconds instead of 2: " + clip(runs[p["id"]], 1500)
+         if len(block) > room and room < FAILED_CHARS:
+             break
+         parts.append(block)
+@@ -464,6 +485,34 @@
+     return json.dumps((draft["results"].get(p["id"]) or {}).get("submitted"), default=str)
+ 
+ 
++def summarize(runs):
++    """What the runs of a draft on the practice puzzles tell about its time and its hidden exceptions."""
++    if not runs:
++        return ""
++    times, slow, raised, example = [], [], collections.Counter(), {}
++    for i, text in runs.items():
++        found = re.findall(r"^processor time used: ([\d.]+) s", text, flags=re.M)
++        used = float(found[-1]) if found else None
++        if used is not None:
++            times.append(used)
++        if used is None or used > 1.7:
++            slow.append(i)
++        for where, message in re.findall(r"^exception: (.*? line \d+): ?(.*)$", text, flags=re.M):
++            raised[where] += 1
++            example.setdefault(where, message)
++    lines = [f"\nRUNS OF THIS DRAFT ON {len(runs)} PRACTICE PUZZLES, with a limit of 4 seconds"]
++    if times:
++        times.sort()
++        lines.append(f"Processor time: median {times[len(times) // 2]:.2f} s, longest {times[-1]:.2f} s.")
++    if slow:
++        lines.append("Took over 1.7 s or never finished: " + clip(json.dumps(slow), 1500))
++    if raised:
++        lines.append("Exceptions raised in its files, those it caught included (some may be intended):")
++        for where, n in raised.most_common(8):
++            lines.append(f"- {where}, on {n} puzzles, for example: {clip(example[where], 200)}")
++    return "\n".join(lines)
++
++
+ def describe_broken(broken):
+     """Replies that could not be used, with their text: a slip in the form need not cost the ideas."""
+     parts, room = [], BROKEN_CHARS
+@@ -495,16 +544,60 @@
+ runpy.run_path("explore.py", run_name="__main__")
+ """
+ 
++# also lists the exceptions raised in the solver's own files, which it may have caught
+ RUN_PUZZLE = """\
+-import json, time, traceback
++import json, os, signal, sys, time, traceback
+ with open("puzzle.json") as f:
+     puzzle = json.load(f)
++own = {name for name in os.listdir(".") if name.endswith(".py")}
++raised, last = {}, [None]
++
++def on_raise(code, offset, exc):
++    try:
++        if exc is last[0] or len(raised) >= 5 or isinstance(exc, (StopIteration, GeneratorExit)):
++            return
++        name = os.path.basename(code.co_filename)
++        if name not in own:
++            return
++        last[0] = exc
++        text = " ".join(str(exc).split())[:150]
++        if "tuned" in text:
++            return
++        where = "%s in %s, %s line %d" % (type(exc).__name__, code.co_name, name, sys._getframe(1).f_lineno)
++        raised.setdefault(where, text)
++    except Exception:
++        pass
++
++def report():
++    for where, text in raised.items():
++        print("exception: %s: %s" % (where, text))
++
++def too_long(signum, frame):
++    print("still running after 3.5 s, at:")
++    traceback.print_stack(frame, limit=6)
++    report()
++    sys.stdout.flush()
++    os._exit(1)
++
++try:
++    signal.signal(signal.SIGPROF, too_long)
++    signal.setitimer(signal.ITIMER_PROF, 3.5)
++except Exception:
++    pass
++try:
++    sys.monitoring.use_tool_id(4, "diagnosis")
++    sys.monitoring.register_callback(4, sys.monitoring.events.RAISE, on_raise)
++    sys.monitoring.set_events(4, sys.monitoring.events.RAISE)
++except Exception:
++    pass
+ try:
+     from solve import solve
+     solve(puzzle)
+ except BaseException:
+     traceback.print_exc()
+-print("processor time used: %.2f s" % time.process_time())
++used = time.process_time()
++report()
++print("processor time used: %.2f s" % used)
+ """
+ 
+ 
+@@ -566,17 +659,28 @@
+         clock[0] += time.monotonic() - began
+ 
+ 
+-def diagnose(draft, puzzle, clock):
++def sweep(draft, puzzles, clock):
++    """Run a draft on these puzzles, two at a time, as far as the time allows. Returns {id: what was printed}."""
+     if clock[0] > LOCAL_SECONDS:
+-        return ""
+-    began = time.monotonic()
+-    try:
+-        printed = run_local({**draft, "puzzle.json": json.dumps(puzzle)}, LIMITS % (4, 4) + RUN_PUZZLE, 8)
+-        return "run again with a limit of 4 seconds instead of 2: " + clip(printed.strip(), 1500)
++        return {}
++    began, runs = time.monotonic(), {}
++
++    def run(p):
++        if time.monotonic() - began > SWEEP_SECONDS:
++            return
++        try:
++            files = {**draft, "puzzle.json": json.dumps(p["puzzle"])}
++            runs[p["id"]] = run_local(files, LIMITS % (4, 4) + RUN_PUZZLE, 8).strip()
++        except Exception:
++            pass
++
++    try:
++        with concurrent.futures.ThreadPoolExecutor(2) as pool:
++            list(pool.map(run, puzzles))
+     except Exception:
+-        return ""
+-    finally:
+-        clock[0] += time.monotonic() - began
++        pass
++    clock[0] += time.monotonic() - began
++    return runs
+ 
+ 
+ # ---------------------------------------------------------------- writing the next improver
+@@ -708,13 +812,43 @@
+     return "\n".join(f"=== FILE: {name} ===\n{text}\n{END}" for name, text in sorted(files.items()))
+ 
+ 
++HEADER = r"^=== FILE: (\S+) ===[ \t]*\n"
++
++
+ def parse_files(reply):
+-    found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)^" + END, reply.replace("\r\n", "\n"), flags=re.S | re.M)
++    """The files in a reply. Forgives a missing end mark, between two files or after the last one."""
++    reply = reply.replace("\r\n", "\n")
++    found, position = [], 0
++    for match in re.finditer(HEADER + r"(.*?)^" + END, reply, flags=re.S | re.M):
++        found.append(match.groups())
++        position = match.end()
++    rest = re.search(HEADER + r"(.*)\Z", reply[position:], flags=re.S | re.M)
++    if rest:
++        found.append(rest.groups())
+     files = {}
+     for name, text in found:
+-        fenced = re.fullmatch(r"\s*```\w*\n(.*?)^```\s*", text, flags=re.S | re.M)
+-        files[name] = fenced.group(1) if fenced else text
++        text = unfence(text)
++        pieces = re.split(HEADER, text, flags=re.M)
++        if len(pieces) > 1 and not compiles(text):  # several files run together
++            files[name] = unfence(pieces[0])
++            for inner, part in zip(pieces[1::2], pieces[2::2]):
++                files[inner] = unfence(part)
++        else:
++            files[name] = text
+     return files
++
++
++def unfence(text):
++    fenced = re.fullmatch(r"\s*```\w*\n(.*?)^```\s*", text, flags=re.S | re.M)
++    return fenced.group(1) if fenced else text
++
++
++def compiles(text):
++    try:
++        compile(text, "text", "exec")
++        return True
++    except (SyntaxError, ValueError):
++        return False
+ 
+ 
+ def check(changed, prefix=""):

@@ -1,0 +1,170 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -4,7 +4,7 @@
+ best one, guided by scores, wrong answers, crashes, running times and the output of analysis scripts the model asked
+ for. A reply may carry variants of solve.py, which are scored with practice runs that would otherwise go unused.
+ A repair that scores the same as its base replaces it, since it also carries work on rare cases; a draft that solves
+-all practice puzzles gets one review for new puzzles.
++all practice puzzles is reviewed for new puzzles, a second time if the first review sent a script to stress it.
+ rewrite() writes the next improver: a draft, a dry run of it in a made-up world, and a review.
+ """
+ 
+@@ -50,7 +50,8 @@
+ - Prefer an exact, efficient algorithm. If a search may run long, make it keep its best answer so far and
+   return it at about 1.5 seconds.
+ - Always return a plausible, well-formed answer. If the main method raises, print the traceback (it is
+-  reported back) and return the fallback.
++  reported back) and return the fallback. Where an answer can be checked against the rules cheaply, check it
++  before returning it.
+ - Whoever writes the next version sees your files but remembers nothing else. Begin solve.py with a short
+   docstring: the rules you established and the practice puzzles that prove them, readings that were ruled out,
+   and points still in doubt. Keep it true when you change the code.
+@@ -83,9 +84,14 @@
+ Optional, and recommended whenever a rule is in doubt: you may also send a file probe.py. It is not part of the
+ solver. It is run once, for at most 60 seconds, in a folder with your solver files and practice.json, the full list
+ of {"id", "puzzle", "answer"}. What it prints (keep it under 12000 characters) is shown to whoever writes the next
+-version. Use it to test competing hypotheses about the rules over all practice puzzles, for example by counting how
+-many answers agree with each, and label its output clearly. Always send a working solver as well: a reply with only
+-probe.py wastes a version.
++version. Two good uses:
++- Test competing hypotheses about the rules over all practice puzzles, for example by counting how many answers
++  agree with each, and label the output clearly.
++- Stress the solver on puzzles it has never seen: generate valid new ones, larger than the practice puzzles and with
++  features combined, and report exceptions, long running times, answers that break the rules, and disagreements with a
++  simple brute-force reference on small cases. Print the smallest puzzle for each kind of trouble.
++Print early and flush, so that a script that is stopped still tells something. Always send a working solver as well: a
++reply with only probe.py wastes a version.
+ """
+ 
+ VARIANTS = f"""
+@@ -146,7 +152,7 @@
+         history = []  # the scores of every version tried, to find puzzles that none of them solves
+         brief = False  # after an empty reply: a shorter request
+         plain = False  # after a request could not be built: a simpler request
+-        reviewed = False  # a draft without failures gets one review, then the work is done
++        reviewed = False  # a draft without failures is reviewed, again only if a new script has run; then we stop
+         turns = 0
+         while (api.calls_left > 0 and api.trials_left >= len(tested) and not reviewed
+                and turns < 12):
+@@ -169,6 +175,8 @@
+                     request += "\n\nAn earlier request got no reply. Be economical, and be sure to send the files."
+                 if perfect:
+                     request += REVIEW
++                    if api.calls_left > count:
++                        request += "\n" + PROBE
+                 else:
+                     if api.calls_left > count:
+                         request += "\n" + PROBE
+@@ -198,6 +206,7 @@
+                     if probe and api.calls_left > 0:
+                         findings.append("\n\nAN ANALYSIS SCRIPT sent with an earlier draft:\n" + clip(probe, 8000)
+                                         + "\nIt printed:\n" + run_probe(draft, probe, practice))
++                        reviewed = False  # its output deserves another look
+                     problem = None
+                     if changed or not variants:
+                         problem = check(changed) or check_solver(draft)
+@@ -240,14 +249,21 @@
+     """Returns the new best draft and the draft to show next to it.
+ 
+     A repaired version of the best draft wins a tie: what it adds for rare cases does not show in the score.
+-    The draft next to it then stays, since it differs more from the new best than the version just replaced.
++    The draft next to it is the one that does most on puzzles where the new best falls short.
+     """
+     gain = attempt["score"] - best["score"]
+     if gain > 1e-9:
+-        return attempt, (best if best["report"] else other)
++        return attempt, companion(attempt, [best, other])
+     if repaired and gain > -1e-9:
+-        return attempt, (other or best)
+-    return best, attempt
++        return attempt, companion(attempt, [other, best])
++    return best, companion(best, [attempt, other])
++
++
++def companion(best, drafts):
++    """The draft that adds most to the best one; the first of them if they add the same."""
++    def adds(draft):
++        return round(sum(max(0, s - best["scores"].get(i, 0)) for i, s in draft["scores"].items()), 6)
++    return max((d for d in drafts if d and d["report"]), key=adds, default=None)
+ 
+ 
+ def evaluate(draft, tested, api):
+@@ -297,6 +313,15 @@
+     failed = [(n // 5, n % 5, p) for n, p in enumerate(tested) if scores.get(p["id"], 0) < SOLVED]
+     failed = [p for _, _, p in sorted(failed, key=lambda f: f[:2])]  # some of every level
+     parts.append("Not fully solved: " + json.dumps({p["id"]: round(scores.get(p["id"], 0), 2) for p in failed}))
++    if any(scores.get(p["id"], 0) > 0 for p in failed):
++        parts.append("Some of these earned part of the points. Compare what was submitted with the answers to infer "
++                     "how partial credit is given, and use that when an exact answer is out of reach.")
++    differing = [p["id"] for p in tested if scores.get(p["id"], 0) >= SOLVED
++                 and results.get(p["id"], {}).get("submitted") != p["answer"]]
++    if differing:
++        parts.append("Full points although the submitted answer differs from the practice answer: "
++                     + json.dumps(differing) + ". So more than one answer can be right, and a different answer "
++                     "alone does not show that a rule is wrong.")
+     if len(history) > 1:
+         never = [p["id"] for p in failed if all(s.get(p["id"], 0) < SOLVED for s in history)]
+         if never:
+@@ -443,4 +468,3 @@
+         if not re.search(rf"^def {function}\(", files.get("improve.py", ""), flags=re.M):
+             return f"improve.py does not define {function}()"
+     return check_size(files)
+-
+--- gen4/improve_tools.py
++++ gen5/improve_tools.py
+@@ -24,7 +24,8 @@
+ print("\\nreturned", json.dumps(answer, default=repr)[:100], "after", used, "s of processor time")
+ '''
+ 
+-# A made-up world: the answer is twice the number. The first replies are flawed, so repair paths run as well.
++# A made-up world: the answer is twice the number. In the first job the first replies are flawed, so repair paths run.
++# In the second job the first draft is perfect, so the review runs, along with a script, a variant and a lost reply.
+ # Then rewrite() is run twice: with useless replies, and with a marked copy of the improver as the reply.
+ DRY_RUN = '''\
+ import json, os, sys
+@@ -69,6 +70,10 @@
+             results.append({"id": i, "submitted": said, "score": float(said == puzzles[i]["answer"])})
+         return {"results": results, "error": error, "log": ""}
+ 
++def points(made):
++    assert isinstance(made, dict) and "solve.py" in made, "improve() must return the solver files"
++    return sum(r["score"] for r in Api(0, 40, []).try_out(made, list(puzzles))["results"])
++
+ practice = [{"id": "p%d" % n, "puzzle": {"n": n}, "answer": 2 * n} for n in range(40)]
+ puzzles = {p["id"]: p for p in practice}
+ start = {"solve.py": "def solve(puzzle):\\n    return None\\n"}
+@@ -76,11 +81,17 @@
+            reply("def solve(puzzle):\\n    return 1 // (puzzle['n'] % 3) and 2 * puzzle['n']"),
+            "no files here",
+            reply("def solve(puzzle):\\n    return 2 * puzzle['n']")]
+-api = Api(4, 400, replies)
+-made = improve.improve(dict(start), "Double the number.", practice, api)
+-assert isinstance(made, dict) and "solve.py" in made, "improve() must return the solver files"
+-right = sum(r["score"] for r in Api(0, 40, []).try_out(made, list(puzzles))["results"])
+-assert right >= 13, "improve() returned a worse solver than one of its drafts"
++made = improve.improve(dict(start), "Double the number.", practice, Api(4, 400, replies))
++assert points(made) >= 13, "improve() returned a worse solver than one of its drafts"
++
++right = "def solve(puzzle):\\n    return 2 * puzzle['n']"
++script = "import json\\nfrom solve import solve\\nprint(len(json.load(open('practice.json'))), solve({'n': 2}))"
++replies = [reply(right) + reply(script, "probe.py") + reply(right, "variant_1.py"),
++           None,
++           reply(right) + reply(script, "probe.py"),
++           reply("def solve(puzzle):\\n    return 0")]
++made = improve.improve(dict(start), "Double the number.", practice, Api(4, 400, replies))
++assert points(made) == 40, "improve() did not keep a first draft that solved every practice puzzle"
+ 
+ own = json.load(open("own_files.json"))
+ record = {"drafts": [{"puzzles": 40, "score": 0.5, "error": None}], "score_on_new_puzzles": 0.4, "error": None,
+@@ -112,8 +123,10 @@
+             with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                 f.write(text)
+         path = os.path.join(folder, "output.txt")
++        # Unbuffered, so that a script that is stopped still shows what it printed until then.
++        command = [sys.executable, "-u", "-X", "utf8", "run_me.py"]
+         with open(path, "wb") as out:
+-            process = subprocess.Popen([sys.executable, "run_me.py"], cwd=folder, stdin=subprocess.DEVNULL,
++            process = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL,
+                                        stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                                        preexec_fn=limit_memory)
+             try:

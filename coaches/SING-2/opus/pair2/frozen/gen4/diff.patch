@@ -1,0 +1,260 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -4,6 +4,7 @@
+ tracebacks of the best solver so far, notes left by earlier rounds, and the output of an optional probe script that
+ the model writes for itself. A reply may also hold variants of its solver, which are scored with the trials that would
+ otherwise be left over, so that rival readings of the rules are settled by scores and not by guesses.
++A solver with a full practice score is not the end: the calls that remain go into making it hold on new puzzles.
+ rewrite() writes the next improver, and accepts only versions that survive a rehearsal with a fake api.
+ """
+ 
+@@ -25,7 +26,7 @@
+ OTHER_CHARS = 40000  # largest second draft printed for its ideas
+ NOTES_CHARS = 4000
+ PROBE_SECONDS = 90
+-PROBE_CHARS = 12000
++PROBE_CHARS = 14000
+ TIMER_SECONDS = 60
+ OWN_SECONDS = 480  # for all probes and timings of one job together
+ PERFECT = 0.9999
+@@ -58,6 +59,9 @@
+ - A practice answer may be the only right one, one of several, or just a good one. Work out which it is, and
+   what a new answer is therefore judged by, before choosing a method.
+ - Only new puzzles count. Never store practice answers or tune to single puzzles; find the general rule.
++  Solvers usually earn less on new puzzles than on practice: new ones combine rules in ways that practice does
++  not show, and may be larger. Of two rules that fit the practice answers, prefer the simpler and more natural
++  one, and cover every case that the description allows, also those that no practice puzzle contains.
+ - Prefer an exact method. Where it may be too slow, search with a deadline around 1.5 seconds, always holding
+   the best valid answer so far, and return that. Catch exceptions and return a well-formed fallback answer.
+ - If the program can check its own answer against the rules, let it do so before returning.
+@@ -78,10 +82,11 @@
+ - history.json: the same for every solver scored so far, a list of {{"attempt", "score", "results"}}
+ What it prints (up to {PROBE_CHARS} characters) is shown in the next request, to whoever improves this solver. It is the
+ only way to compute anything on the data between rounds, so it is nearly always worth sending. Use it to test rival
+-guesses about the rules on all the data, to check that every practice answer is legal and optimal under the rules as
+-you coded them (and print the exceptions), to find what the lost points have in common, to work out how partial scores
+-arise, or to see whether more time or other settings would help. Give each experiment its own try block and time
+-limit, and print short, labelled findings, the most important first.
++guesses about the rules on all the data (many at once: count for each how many answers it explains), to check that
++every practice answer is legal and optimal under the rules as you coded them (and print the exceptions), to find what
++the lost points have in common, to work out how partial scores arise, to compare the solver with a slow but surely
++right method on puzzles you generate, or to see whether more time or other settings would help. Give each experiment
++its own try block and time limit, and print short, labelled findings, the most important first.
+ """
+ 
+ VARIANT = """
+@@ -92,6 +97,24 @@
+ solve.py and the variants only call it. A variant must define solve(puzzle) and must not import solve. Put your best
+ guess in solve.py, and say in your notes how the others differ.
+ """
++
++IMPROVE_IT = """
++Write a better version of the best draft. First find out why it loses points: a misread rule, a wrong \
++answer format, a bug, or too weak or slow a search. Work through a failed puzzle by hand to be sure: if the \
++practice answer breaks the rules as the draft has them, or a draft answer that seems at least as good scores \
++less, a rule is misread, and no stronger search will help. Fix the causes that will matter most on new \
++puzzles, and keep what works. If its approach has reached its limit, or the scores hardly moved from one \
++attempt to the next, question its assumptions and replace it with a stronger one. Beware of special cases that \
++only repair single practice puzzles: look for the one rule behind them."""
++
++HARDEN_IT = """
++The best draft has a full score on these practice puzzles, but new puzzles may still defeat it. Make it hold there. \
++Compare the code with the description line by line: is every case that it allows handled, also those no practice \
++puzzle contains? Is any rule a guess that merely fits the practice answers, or a special case made for one of them? \
++Would a puzzle somewhat larger or harder than these run out of time, or make a heuristic miss the best answer? Is \
++there always a well-formed answer before the time limit? Repair what you find and leave the rest alone; your version \
++replaces the draft only if it also gets the full score. If you are sure nothing needs to change, reply with the \
++single word KEEP."""
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -150,13 +173,12 @@
+ 
+     while api.calls_left > 0 and api.trials_left >= size:
+         best = best_of(attempts)
+-        if best and best["score"] > PERFECT:
+-            break
++        perfect = bool(best) and best["score"] > PERFECT
+         runs = max(1, api.trials_left // size // api.calls_left)  # an even share; what is not used carries over
+         prompt = request
+         if api.calls_left > 1:
+             prompt += PROBE
+-        if runs > 1:
++        if runs > 1 and not perfect:  # scores cannot tell variants of a perfect solver apart
+             prompt += VARIANT % (runs - 1)
+         if best:
+             prompt += describe(best, attempts, tested, shown_ids)
+@@ -167,7 +189,10 @@
+         elif not best:
+             prompt += (" Send a complete solver, as good as you can make it, and use the extra files to settle what is "
+                        "still in doubt: later rounds build on what this one finds out.")
+-        note = take(api.ask(prompt), best["files"] if best else files, tested, practice, api, attempts, runs)
++        reply = api.ask(prompt) or ""
++        if perfect and not parse_files(reply) and re.search(r"\A\W*KEEP\b|\bKEEP\W*\Z", reply):
++            break
++        note = take(reply, best["files"] if best else files, tested, practice, api, attempts, runs)
+ 
+ 
+ def take(reply, base, tested, practice, api, attempts, runs):
+@@ -183,7 +208,7 @@
+ 
+     usable, problems = [], []
+     for name, new in versions:
+-        whole = {**base, **new}
++        whole = prune({**base, **new})
+         problem = check(new, r"[A-Za-z0-9_]+\.py", whole)
+         if problem:
+             problems.append(f"{name}: {problem}")
+@@ -203,6 +228,7 @@
+         if made:
+             attempt["variant_of"], attempt["name"] = first, name
+         else:
++            attempt["name"] = name
+             attempt["notes"] = clip(reply.split("=== FILE:", 1)[0].strip(), NOTES_CHARS)
+         made.append(attempt)
+         attempts.append(attempt)  # before the extras, so that nothing there can lose it
+@@ -210,14 +236,18 @@
+             break
+ 
+     findings = ""
+-    if made and api.calls_left > 0 and best_of(attempts)["score"] <= PERFECT:
++    # What a probe may import, also modules that the solver does not use; broken files stay out.
++    sound = {name: text for name, text in {**changed, **variants}.items()
++             if check({name: text}, r"[A-Za-z0-9_]+\.py", {}) is None}
++    beside = {**base, **sound}
++    if made and api.calls_left > 0:
+         better = best_of(made)
+         better["timing"] = time_solver(better["files"], tested)
+         if probe:
+-            made[0]["probe"] = run_probe({**made[0]["files"], **variants}, probe, practice, made[0], attempts)
++            made[0]["probe"] = run_probe({**beside, **made[0]["files"]}, probe, practice, made[0], attempts)
+     elif probe and not made and api.calls_left > 0:
+         # The solver was missing or broken, but the probe may still have something to tell.
+-        findings = run_probe({**base, **variants}, probe, practice, best_of(attempts), attempts)
++        findings = run_probe(beside, probe, practice, best_of(attempts), attempts)
+ 
+     if not problems:
+         return ""
+@@ -230,8 +260,24 @@
+         if sent and sum(map(len, sent.values())) < OTHER_CHARS:
+             note += "\nIts files were:\n" + show(sent)
+     if findings:
+-        note += "\nIts probe was run with the solver from before that reply, and printed:\n" + findings
++        note += ("\nIts probe was run with those of its files that compile, on top of the solver from before that "
++                 "reply, and printed:\n" + findings)
+     return note
++
++
++def prune(files):
++    """Without the modules that solve.py does not mention, directly or through others: leftovers of older drafts."""
++    keep, todo = set(), ["solve.py"]
++    while todo:
++        name = todo.pop()
++        if name in keep or name not in files:
++            continue
++        keep.add(name)
++        for other in files:
++            stem = other[:-3] if other.endswith(".py") else other
++            if other not in keep and re.search(r"\b" + re.escape(stem) + r"\b", files[name]):
++                todo.append(other)
++    return {name: text for name, text in files.items() if name in keep}
+ 
+ 
+ def score_draft(draft, tested, api):
+@@ -301,6 +347,7 @@
+ 
+ def describe(best, attempts, tested, shown_ids):
+     number = next(n for n, a in enumerate(attempts, 1) if a is best)
++    others = [(n, a) for n, a in enumerate(attempts, 1) if a is not best]
+     parts = [f"\n\nTHE BEST DRAFT SO FAR (attempt {number}{origin(best)}) scored {best['score']:.3f} out of 1 on "
+              f"{len(tested)} practice puzzles ({level_scores(best, tested)}).", show(best["files"])]
+     if best["error"]:
+@@ -332,18 +379,21 @@
+         parts.append(f"\nIt lost points on {len(failed)} puzzles. Some of them (null means a crash, a timeout or no answer):")
+     used = 0
+     for _, _, _, p in failed[:FAILED]:
+-        said = json.dumps((best["results"].get(p["id"]) or {}).get("submitted"), default=str)
+-        text = f"--- {p['id']} (printed above)" if p["id"] in shown_ids else show_puzzle(p)
+-        text += f"\nthe draft said: {clip(said, 3000)}\nscore: {best['scores'][p['id']]:.2f}"
+-        timing = best["timing"].get(p["id"])
++        i = p["id"]
++        text = f"--- {i} (printed above)" if i in shown_ids else show_puzzle(p)
++        text += f"\nthe draft said: {clip(submitted(best, i), 3000)}\nscore: {best['scores'][i]:.2f}"
++        timing = best["timing"].get(i)
+         if timing:
+             text += f"\nprocessor seconds: {timing['seconds']:.2f}"
++        rival = max(others, key=lambda o: o[1]["scores"][i], default=None)
++        if rival and rival[1]["scores"][i] > best["scores"][i] + 1e-9:
++            text += (f"\nattempt {rival[0]} said: {clip(submitted(rival[1], i), 1500)}"
++                     f"\nand scored: {rival[1]['scores'][i]:.2f}")
+         used += len(text)
+         if used > FAILED_CHARS and used > len(text):
+             break
+         parts.append(text)
+ 
+-    others = [(n, a) for n, a in enumerate(attempts, 1) if a is not best]
+     for n, a in others:
+         better = [i for i, s in a["scores"].items() if s > best["scores"][i] + 1e-9]
+         worse = [i for i, s in a["scores"].items() if s < best["scores"][i] - 1e-9]
+@@ -368,14 +418,12 @@
+         if a["probe"]:
+             parts.append(f"\nOUTPUT OF THE PROBE written with {whose}:\n{a['probe']}")
+ 
+-    parts.append(
+-        "\nWrite a better version of the best draft. First find out why it loses points: a misread rule, a wrong "
+-        "answer format, a bug, or too weak or slow a search. Work through a failed puzzle by hand to be sure: if the "
+-        "practice answer breaks the rules as the draft has them, or a draft answer that seems at least as good scores "
+-        "less, a rule is misread, and no stronger search will help. Fix the causes that will matter most on new "
+-        "puzzles, and keep what works. If its approach has reached its limit, or the scores hardly moved from one "
+-        "attempt to the next, question its assumptions and replace it with a stronger one.")
++    parts.append(HARDEN_IT if best["score"] > PERFECT else IMPROVE_IT)
+     return "\n".join(parts)
++
++
++def submitted(attempt, name):
++    return json.dumps((attempt["results"].get(name) or {}).get("submitted"), default=str)
+ 
+ 
+ # ---------------------------------------------------------------- rewrite
+@@ -420,15 +468,17 @@
+ 
+ 
+ class Api:
+-    def __init__(self, reply):
+-        self.reply, self.calls_left, self.trials_left = reply, 4, 400
++    """Gives these replies in turn, and the last one again and again."""
++
++    def __init__(self, *replies, perfect=False):
++        self.replies, self.perfect, self.calls_left, self.trials_left = list(replies), perfect, 4, 400
+ 
+     def ask(self, prompt):
+         assert isinstance(prompt, str), "the prompt must be a string"
+         if self.calls_left <= 0:
+             return None
+         self.calls_left -= 1
+-        return self.reply
++        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+ 
+     def ask_many(self, prompts):
+         return [self.ask(p) for p in prompts]
+@@ -437,6 +487,8 @@
+         ids = list(ids)
+         assert len(ids) <= self.trials_left, "tried out more puzzles than the budget allows"
+         self.trials_left -= len(ids)
++        if self.perfect:
++            return {"results": [{"id": i, "submitted": [1], "score": 1.0} for i in ids], "error": None, "log": ""}
+         results = [{"id": i, "submitted": None if n % 3 == 0 else [n], "score": n % 3 / 2} for n, i in enumerate(ids)]
+         return {"results": results, "error": "an example error", "log": "an example log"}
+ 
+@@ -447,8 +499,9 @@
+ 
+ 
+ practice = [{"id": f"p{n}", "puzzle": {"n": n}, "answer": [n]} for n in range(40)]
+-for reply in (data["solver"], data["probe"], "no files here", None):
+-    good(improve.improve({"solve.py": "def solve(puzzle):\n    return None\n"}, "A world.", practice, Api(reply)), "solve.py")
++for api in (Api(data["solver"]), Api(data["probe"]), Api("no files here"), Api(None),
++            Api(data["solver"], data["probe"], "KEEP", perfect=True)):
++    good(improve.improve({"solve.py": "def solve(puzzle):\n    return None\n"}, "A world.", practice, api), "solve.py")
+ record = {"drafts": [{"puzzles": 40, "score": 0.5, "error": None}], "score_on_new_puzzles": 0.5, "error": None,
+           "budget": {"calls": 4, "trials": 400}}
+ for reply in (data["improver"], None):

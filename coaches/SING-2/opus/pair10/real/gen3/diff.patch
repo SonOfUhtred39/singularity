@@ -1,0 +1,264 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -3,7 +3,8 @@
+ improve() builds a solver for a world: two independent drafts side by side, then refinements of the best one. Every
+ request carries the evidence so far: scores by level, failures, notes of earlier sessions, what a local run of the
+ draft showed for each puzzle (time, crash, printed diagnostics), and the output of an optional probe.py, a script the
+-model may send along to test its ideas on all practice puzzles.
++model may send along to test its ideas on all practice puzzles. A reply may also name switches: other values for
++constants in solve.py. Spare try-outs go into scoring them, and the settings that earn more are kept.
+ rewrite() writes the next improver, and runs each candidate against a fake api before trusting it.
+ """
+ 
+@@ -32,6 +33,8 @@
+ PROBE = "probe.py"
+ PROBE_SECONDS = 60
+ PROBE_CHARS = 8_000
++SWITCHES = "switches.json"
++MOST_SWITCHES = 6  # settings tried for one reply, if the try-outs allow it
+ RUNNER = "run_one_puzzle.py"
+ LOCAL_SECONDS = 60  # for one local run over the practice puzzles; at most three of them and three probes are made
+ PRINTED_CHARS = 500  # what solve() printed on one puzzle
+@@ -76,6 +79,20 @@
+ changed and why, and what to try next. A later session sees these notes but nothing else of your thinking.
+ 
+ {FORM}
++"""
++
++SWITCHING = f"""
++Where you cannot decide between two readings of a rule, two methods or two settings, you may let the real scoring
++decide. Make the choice a constant at the top level of solve.py, one per line as NAME = value, set to the value you
++believe in, and send a file {SWITCHES} in the same form as the others, holding a JSON list of other settings to try,
++for example
++[{{"TIES_GO_LEFT": false}}, {{"METHOD": "beam", "WIDTH": 40}}]
++The solver is scored on the practice puzzles as sent, then with each setting in turn. A setting that earns more is
++kept, and the next ones are tried on top of it. Often only the first one or two are tried, and never more than
++{MOST_SWITCHES}, so put the most valuable first. A setting is applied by assigning the constants again at the end of
++solve.py: the code must read them when solve() runs, not copy them into default arguments, other constants or other
++modules at import. If solve.py already ends with such lines, move their values to the constants themselves and drop
++the lines. Use this for real doubts that matter for many puzzles, not for fine tuning. It is optional.
+ """
+ 
+ PROBING = f"""
+@@ -138,8 +155,10 @@
+ 
+ 
+ def search(files, world, practice, api, state):
+-    tested = practice[:max(1, min(len(practice), api.trials_left // max(1, api.calls_left)))]
++    # two shares more than there are calls, so that some try-outs are left for switches
++    tested = practice[:max(1, min(len(practice), api.trials_left // (max(1, api.calls_left) + 2)))]
+     request, shown = build_request(files, world, practice)
++    request += SWITCHING
+     note = ""
+     while api.calls_left > 0 and api.trials_left >= len(tested):
+         calls = api.calls_left
+@@ -149,32 +168,103 @@
+             replies = api.ask_many([request + probing + angle for angle in ANGLES]) or []
+         else:
+             standing = describe(state, tested, shown) if state["best"] else ANGLES[0]
+-            last = "" if calls > 1 else "\n\nThis is the last session, so send a finished solver and no experiments."
++            last = "" if calls > 1 else (
++                f"\n\nThis is the last session, so send a finished solver. {SWITCHES} is still tried, and the best "
++                "setting is what counts in the end.")
+             replies = [api.ask(request + probing + standing + note + last)]
+         note = ""
+-        for reply in replies:
+-            changed = solver_files(reply or "")
+-            probe = changed.pop(PROBE, None)
+-            problem = check(changed)
+-            if problem and (changed or not probe):
+-                note += unusable(reply, changed, problem)
+-                continue
+-            draft = {**base, **changed}
+-            output = run_probe(draft, probe, practice) if probe and api.calls_left > 0 else ""
+-            if not changed:  # only an experiment
+-                note += f"\n\nAN EXPERIMENT\nNotes: {notes_of(reply)}\nIt printed:\n{output}"
+-                continue
+-            if api.trials_left < len(tested):
+-                break
+-            report = api.try_out(draft, [p["id"] for p in tested])
+-            scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+-            attempt = {"files": draft, "scores": scores, "report": report, "notes": notes_of(reply),
+-                       "probe": output, "score": sum(scores.values()) / len(tested), "local": {}}
+-            state["attempts"].append(attempt)
+-            if state["best"] is None or attempt["score"] >= state["best"]["score"]:
+-                state["best"] = attempt
+-            if api.calls_left > 0:  # only a later session can use it
+-                attempt["local"] = run_local(draft, tested)
++        for n, reply in enumerate(replies):
++            try:
++                note += handle(reply or "", base, tested, practice, api, state, len(replies) - n - 1)
++            except Exception as exc:  # one bad reply must not cost the calls that are left
++                print(f"a reply could not be handled: {exc!r}")
++                note += f"\n\nAn earlier reply could not be handled in full: {clip(repr(exc), 500)}"
++
++
++def handle(reply, base, tested, practice, api, state, waiting):
++    """Try what a reply offers. Returns what the next session must be told apart from the attempts."""
++    changed = solver_files(reply)
++    probe = changed.pop(PROBE, None)
++    settings, complaint = read_switches(reply)
++    problem = check(changed)
++    if problem and (changed or not (probe or settings)):
++        return unusable(reply, changed, problem)
++    draft = {**base, **changed}
++    output = run_probe(draft, probe, practice) if probe and api.calls_left > 0 else ""
++    if not changed and not settings:  # only an experiment
++        return f"\n\nAN EXPERIMENT\nNotes: {notes_of(reply)}\nIt printed:\n{output}"
++    if api.trials_left < len(tested):
++        return ""
++    attempt = {"files": draft, "notes": notes_of(reply), "probe": output, "local": {},
++               "switches": [complaint] if complaint else [], **score(draft, tested, api)}
++    state["attempts"].append(attempt)
++    keep_best(state, attempt)
++    try:
++        try_switches(attempt, settings, tested, api, waiting + api.calls_left)
++    finally:
++        keep_best(state, attempt)
++    if api.calls_left > 0:  # only a later session can use it
++        attempt["local"] = run_local(attempt["files"], tested)
++    return ""
++
++
++def score(draft, tested, api):
++    report = api.try_out(draft, [p["id"] for p in tested])
++    scores = {r["id"]: r["score"] or 0 for r in report["results"]}
++    return {"report": report, "scores": scores, "score": sum(scores.values()) / len(tested)}
++
++
++def keep_best(state, attempt):
++    if state["best"] is None or attempt["score"] >= state["best"]["score"]:
++        state["best"] = attempt
++
++
++def read_switches(reply):
++    """Returns (list of settings, complaint about an unreadable file)."""
++    text = parse_files(reply, lenient=True).get(SWITCHES)
++    if text is None:
++        return [], ""
++    try:
++        settings = json.loads(text)
++    except ValueError as exc:
++        return [], f"{SWITCHES} could not be read: {exc}"
++    if isinstance(settings, dict):
++        settings = [settings]
++    if not isinstance(settings, list):
++        return [], f"{SWITCHES} did not hold a list"
++    return [s for s in settings if isinstance(s, dict) and s][:MOST_SWITCHES], ""
++
++
++def try_switches(attempt, settings, tested, api, drafts_to_come):
++    """Score other settings of the draft with try-outs that no later draft needs, and keep what earns more."""
++    spare = api.trials_left - drafts_to_come * len(tested)
++    allowed = max(0, spare // (drafts_to_come + 1) // len(tested))
++    for setting in settings:
++        label = clip(json.dumps(setting), 400)
++        source = attempt["files"].get("solve.py", "")
++        unknown = [k for k in setting if not k.isidentifier()
++                   or not re.search(rf"^{re.escape(k)}\s*(?::[^=\n]+)?=(?!=)", source, flags=re.M)]
++        if unknown:
++            attempt["switches"].append(
++                f"{label}: not tried, solve.py has no line at its top level that starts with NAME = for {unknown}")
++            continue
++        if allowed <= 0:
++            attempt["switches"].append(f"{label}: not tried, no try-outs to spare")
++            continue
++        lines = "".join(f"{k} = {v!r}\n" for k, v in setting.items())
++        draft = {**attempt["files"], "solve.py": source.rstrip("\n") + "\n\n# setting chosen by trial\n" + lines}
++        problem = check({"solve.py": draft["solve.py"]})
++        if problem:
++            attempt["switches"].append(f"{label}: not tried, {problem}")
++            continue
++        allowed -= 1
++        result = score(draft, tested, api)
++        better = result["score"] > attempt["score"] + 1e-6
++        attempt["switches"].append(
++            f"{label}: {result['score']:.3f} ({by_level(result, tested)}) against {attempt['score']:.3f} without it, "
++            + ("kept, the lines are at the end of solve.py" if better else "not kept"))
++        if better:
++            attempt.update(result, files=draft)
+ 
+ 
+ def unusable(reply, changed, problem):
+@@ -368,7 +458,7 @@
+         used += len(block)
+     parts = [SOLVER, "\nTHE WORLD\n" + world, "\nTHE FILES AT THE START", show(files),
+              f"\nPRACTICE PUZZLES, {len(blocks)} of {len(practice)}. They come in five levels of difficulty, in turn."]
+-    return "\n".join(parts + blocks), shown
++    return "\n".join(parts + blocks) + "\n(end of the practice puzzles)\n", shown
+ 
+ 
+ def show_puzzle(p, n):
+@@ -381,6 +471,12 @@
+     for n, p in enumerate(tested):
+         levels.setdefault(n % LEVELS + 1, []).append(attempt["scores"].get(p["id"], 0))
+     return ", ".join(f"level {k}: {sum(v) / len(v):.2f}" for k, v in sorted(levels.items()))
++
++
++def switch_summary(attempt):
++    if not attempt["switches"]:
++        return ""
++    return f"Its {SWITCHES}, tried with the real scoring:\n" + "\n".join(attempt["switches"])
+ 
+ 
+ def describe(state, tested, shown):
+@@ -393,9 +489,7 @@
+         parts.append(f"First error: {clip(str(report['error']), 3000)}")
+     if report.get("log"):
+         parts.append(f"It printed: {clip(str(report['log']), 3000)}")
+-    summary = local_summary(best, tested)
+-    if summary:
+-        parts.append(summary)
++    parts += [text for text in (local_summary(best, tested), switch_summary(best)) if text]
+     if best["probe"]:
+         parts.append(f"Its {PROBE} printed:\n{best['probe']}")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in best["scores"].items()}))
+@@ -451,9 +545,7 @@
+         parts.append(f"\nANOTHER ATTEMPT scored {a['score']:.3f} ({by_level(a, tested)}). It did better than the best "
+                      f"draft on: {json.dumps(better)}. First error: {clip(str(a['report'].get('error')), 800)}\n"
+                      f"Its notes:\n{a['notes']}")
+-        summary = local_summary(a, tested)
+-        if summary:
+-            parts.append(summary)
++        parts += [text for text in (local_summary(a, tested), switch_summary(a)) if text]
+         if a["probe"]:
+             parts.append(f"Its {PROBE} printed:\n{a['probe'][-4000:]}")
+     if rivals:
+@@ -502,6 +594,9 @@
+ GOOD = f"notes\\n{MARK} FILE: solve.py {MARK}\\n{SOLVER}{MARK} END {MARK}\\n"
+ PROBE_ONLY = f"{MARK} FILE: probe.py {MARK}\\nprint('probe ran')\\n{MARK} END {MARK}\\n"
+ PROBED = GOOD + PROBE_ONLY
++SWITCHED = (f"notes\\n{MARK} FILE: solve.py {MARK}\\nWIDTH = 1\\n{SOLVER}{MARK} END {MARK}\\n"
++            f"{MARK} FILE: switches.json {MARK}\\n" + '[{"WIDTH": 2}, {"NONE": 1}, {"WIDTH": null}, 5]'
++            + f"\\n{MARK} END {MARK}\\n")
+ BROKEN = f"notes\\n{MARK} FILE: solve.py {MARK}\\ndef solve(:\\n{MARK} END {MARK}\\n"
+ USELESS = f"{MARK} FILE: improve.py {MARK}\\nx = 1\\n{MARK} END {MARK}\\n"
+ 
+@@ -531,15 +626,15 @@
+ 
+ 
+ practice = [{"id": f"p{n}", "puzzle": {"n": n}, "answer": [n]} for n in range(40)]
+-for reply in (GOOD, PROBED, PROBE_ONLY, BROKEN, "nothing useful", None):
++for reply in (GOOD, PROBED, SWITCHED, PROBE_ONLY, BROKEN, "nothing useful", None):
+     api = Api(reply)
+     made = improve.improve({"solve.py": "def solve(puzzle):\\n    return None\\n"}, "A world.", practice, api)
+     assert isinstance(made, dict) and "solve.py" in made, "improve() returned no solve.py"
+     assert all(isinstance(t, str) for t in made.values()), "improve() returned something other than text"
+     compile(made["solve.py"], "solve.py", "exec")
+-    if reply in (GOOD, PROBED):
++    if reply in (GOOD, PROBED, SWITCHED):
+         assert api.runs > 1, "improve() did not go on trying drafts"
+-        assert made["solve.py"].strip() == SOLVER.strip(), "improve() did not return the draft it was given"
++        assert SOLVER.strip() in made["solve.py"], "improve() did not return the draft it was given"
+ own = {"improve.py": open("improve.py", encoding="utf-8").read()}
+ record = {"drafts": [{"puzzles": 40, "score": 0.5, "error": None}], "score_on_new_puzzles": 0.5, "error": None,
+           "budget": {"calls": 4, "trials": 400}}
+@@ -560,7 +655,7 @@
+     folder = tempfile.mkdtemp(prefix="dry_")
+     try:
+         write_files(folder, {**files, "dry_run.py": DRY_RUN})
+-        good, output = run_script(folder, "dry_run.py", 150)
++        good, output = run_script(folder, "dry_run.py", 200)
+         return None if good else "a dry run with a fake api failed:\n" + output[-4000:]
+     except Exception as exc:
+         return f"the dry run could not be made: {exc!r}"

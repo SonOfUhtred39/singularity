@@ -1,0 +1,587 @@
+"""An improver of programs.
+
+improve(): two independent drafts, then refinements of the best one. Model calls are scarce and trials are not, so
+every reply may carry variants of solve.py that are scored as drafts of their own. Every refinement sees the failures
+with tracebacks and timings, the draft that complements the best one, and the output of the model's own probe script.
+rewrite(): draft the next improver, run it in a toy world, look it over with the outcome, return what works.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+
+SHOWN_CHARS = 70000  # room for practice puzzles in the request
+PUZZLE_CHARS = 8000  # room for one puzzle
+FAILED = 14  # failed puzzles described with the best draft
+FRESH = 5  # of these, how many are reserved for puzzles that are not printed elsewhere in the request
+FAILED_CHARS = 40000
+OTHER_CHARS = 40000  # largest second draft that is printed too
+DIAGNOSED = 30  # puzzles run locally for tracebacks and timings, only for a draft that is described
+MAX_VARIANTS = 2  # variants of solve.py tried per reply
+LOCAL_SECONDS = 400.0  # total for local runs in improve()
+PROBE_SECONDS = 60
+END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+
+FORM = f"""\
+Reply with every file you want to change or add, complete, in exactly this form and nothing after it:
+=== FILE: name.py ===
+<full source>
+{END}
+Files you leave out stay as they are."""
+
+SOLVER = f"""\
+You are writing a Python program that answers puzzles from an unknown world, described below. It is scored
+on new puzzles from that world. A puzzle earns between 0 and 1.
+
+- solve.py must define solve(puzzle), which returns the answer. It runs in a fresh process for every
+  puzzle, with 2 seconds of processor time and 1 GB of memory. After that it is stopped without an answer,
+  so keep a fallback ready. time.monotonic() and the other clocks show the processor time used.
+- No language model is available to it. Python 3.13, standard library only, no network, no files, no other
+  processes.
+- File names: letters, digits and underscores ending in .py, at most 10 files, 100 KB in all.
+
+How to work:
+- First work out the exact rules. The description may be incomplete or leave details open: settle them with the
+  practice puzzles, and check your reading by hand against several of them, including hard ones.
+- Prefer a true model of the rules with an exact algorithm. Where that is too slow, use an anytime search
+  that always holds a valid answer and stops at about 1.5 seconds.
+- If several readings of a rule fit, choose the simplest that fits all the examples.
+- Never store practice answers or special-case practice puzzles: only new puzzles count.
+- Return exactly the type and format of the example answers. Wrap risky parts so that an exception still
+  leads to a sensible best guess rather than no answer.
+- Start solve.py with a short docstring for whoever improves it next, who sees nothing else of your reasoning:
+  the rules as you understand them, which of them the examples confirm, and which are still guesses.
+
+Variants: where you cannot decide between two readings of a rule or two methods, you may add up to
+{MAX_VARIANTS} files named variant_a.py and variant_b.py, the more promising one first. Each is a complete replacement
+for solve.py, defining solve(puzzle). They are scored on the practice puzzles as far as the trials last, and the best
+version is kept. Put shared code in a helper file that solve.py and the variants import (a variant cannot import
+solve.py, which it replaces). Add a variant only for a real doubt that matters for the score.
+
+{FORM}
+"""
+
+PROBE = """
+You have no tools, but you may add one extra file, probe.py. It is not part of the solver. It is run once, for
+at most 60 seconds in all, in a folder with your solver files and practice.json, a list of ALL practice puzzles as
+{"id", "puzzle", "answer"}. Where your solve.py was scored, an entry also has "submitted" (what it returned) and
+"score", so there is no need to run the solver again for these. What the script prints, up to 5000 characters, is
+shown in the next request for a better version. Use it to test what you are unsure of: competing readings of a rule,
+statistics, where the solver's model disagrees with the known answers. Keep it short and label its output so that a
+reader who has not seen the script understands it. Print the most important results first, and mind the time if it
+calls a slow solver.
+"""
+
+LAST = """
+This is the last request. Your version and its variants will be scored on the practice puzzles, and an earlier draft
+is kept if it scores higher. So a real improvement is worth attempting; just make sure that the code runs without
+errors and within the time limit. If you have both a careful fix and a bolder change, send one of them as a variant.
+"""
+
+ANGLES = [
+    "",
+    "\n\nBefore writing, compare at least two different approaches, and choose the one that should do best on the "
+    "hardest puzzles within the time limit.",
+]
+
+IMPROVER = f"""\
+Below is a Python program that improves other programs by calling a language model: you. It wrote this
+request. Write a better version of it. Both then get worlds that neither has seen, with the same budget, and
+what counts is how much more the solvers built by the new version earn on new puzzles. The new version also
+writes the version after it. So make it better at improving in general, and put nothing about any one world
+in it.
+
+- improve.py must define improve(files, world, practice, api) and rewrite(files, record, api).
+- improve() gets {{"solve.py": source}}, a description of the world and a list of {{"id", "puzzle", "answer"}}. It
+  returns the complete {{file name: source}} of the best solver it could make. Solvers are plain code: a
+  fresh process and 2 seconds of processor time per puzzle, standard library only, no language model.
+- rewrite() gets the improver's own files and a record of its last job. It returns the complete
+  {{file name: source}} of the next improver, which will in turn write the one after it. It has a small
+  budget of its own, apart from that of improve().
+- api.ask(prompt) and api.ask_many(prompts) call you. Replies come from a fresh session with no memory and no
+  tools. api.calls_left is what remains, %(calls)s at the start of improve(). Calls past the budget return None.
+- api.try_out(files, ids) runs a solver on those practice puzzles and returns {{"results": [{{"id",
+  "submitted", "score"}}], "error", "log"}}. "error" is the first error, "log" the end of what was printed.
+  api.trials_left is the number of practice puzzles it may still run, %(trials)s at the start of improve(). It
+  does not work in rewrite().
+- The improver runs with Python 3.13 and the standard library, without network, on 2 processor cores with 1 GB
+  of memory. It may write to /tmp and start processes, for example to run solvers itself. It gets 10 minutes,
+  not counting the time spent waiting for replies and try-outs.
+- File names: starting with "improve" and ending in .py, at most 10 files, 100 KB in all.
+- Before this program accepts your version, it runs it in a toy world with a fake api. There every reply to
+  improve() is a complete solve.py in the form below that never scores a full 1, with a variant_a.py and a
+  probe.py, and improve() must use all its calls and return that solver; every reply to rewrite() is a small
+  improve.py. It must finish within two minutes.
+- Keep what works. Prefer a few changes with a clear reason to many speculative ones, and make every
+  auxiliary step fail harmlessly.
+
+{FORM}
+"""
+
+RUNNER = r'''
+import json, sys, time, traceback
+sys.path.insert(0, sys.argv[1])
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (450 << 20, 450 << 20))
+except Exception:
+    pass
+puzzle = json.load(sys.stdin)
+used = time.process_time
+time.monotonic = time.perf_counter = time.time = used  # as in the real runs
+time.monotonic_ns = time.perf_counter_ns = time.time_ns = time.process_time_ns
+note = ""
+try:
+    from solve import solve
+    solve(puzzle)
+except MemoryError:
+    note = "MemoryError (this local run allowed only 450 MB)"
+except BaseException:
+    note = traceback.format_exc()[-900:]
+print("\n@@" + json.dumps([used(), note]))
+'''
+
+PROBE_LAUNCHER = r'''
+import runpy
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (700 << 20, 700 << 20))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (20 << 20, 20 << 20))
+except Exception:
+    pass
+runpy.run_path("probe.py", run_name="__main__")
+'''
+
+HARNESS = r'''
+import glob, os, sys
+sys.path.insert(0, sys.argv[1])
+import improve
+END = "=" * 3 + " END " + "=" * 3
+GOOD = "def solve(puzzle):\n    return puzzle + 1\n"
+STUB = ("def improve(files, world, practice, api):\n    return files\n\n\n"
+        "def rewrite(files, record, api):\n    return files\n")
+
+
+def packed(name, text):
+    return "=== FILE: " + name + " ===\n" + text + END + "\n"
+
+
+class Api:
+    def __init__(self, calls, trials, reply):
+        self.calls_left, self.trials_left, self.tries = calls, trials, 0
+        self.reply = reply
+
+    def ask(self, prompt):
+        assert isinstance(prompt, str)
+        if self.calls_left <= 0:
+            return None
+        self.calls_left -= 1
+        return self.reply
+
+    def ask_many(self, prompts):
+        return [self.ask(p) for p in prompts]
+
+    def try_out(self, files, ids):
+        ids = list(ids)
+        self.trials_left -= len(ids)
+        self.tries += 1
+        good = "+ 1" in files["solve.py"]
+        return {"results": [{"id": i, "submitted": 0, "score": float(good and (n + self.tries) % 3 > 0)}
+                            for n, i in enumerate(ids)], "error": None, "log": ""}
+
+
+practice = [{"id": "p%d" % n, "puzzle": n, "answer": n + 1} for n in range(40)]
+start = {"solve.py": "def solve(puzzle):\n    return None\n"}
+api = Api(4, 400, packed("solve.py", GOOD) + packed("variant_a.py", "# variant\n" + GOOD)
+          + packed("probe.py", "print('probe ran')\n"))
+out = improve.improve(dict(start), "Add one to the number.", practice, api)
+assert isinstance(out, dict) and "+ 1" in out["solve.py"], "improve() did not return the solver it was given"
+assert api.calls_left == 0, "improve() left calls unused although no draft was perfect: did it stop on an error?"
+assert api.trials_left >= 0, "improve() used more trials than it had"
+record = {"drafts": [{"puzzles": 40, "score": 0.5, "error": None}], "score_on_new_puzzles": 0.5, "error": None,
+          "budget": {"calls": 4, "trials": 400}}
+own = {os.path.basename(path): open(path, encoding="utf-8").read()
+       for path in glob.glob(os.path.join(sys.argv[1], "improve*.py"))}
+out = improve.rewrite(own, record, Api(2, 0, packed("improve.py", STUB)))
+assert isinstance(out, dict) and "def improve" in out["improve.py"], "rewrite() did not return an improver"
+'''
+
+
+# ---------------------------------------------------------------- building a solver
+
+def improve(files, world, practice, api):
+    drafts = []
+    try:
+        refine(files, world, practice, api, drafts)
+    except Exception:
+        traceback.print_exc()  # whatever went wrong, the best draft so far still counts
+    return best_of(drafts)["files"] if drafts else files
+
+
+def refine(files, world, practice, api, drafts):
+    """Append every usable draft to drafts."""
+    clock = {"left": LOCAL_SECONDS}
+    rounds = max(1, api.calls_left)
+    tested = practice[:max(1, min(len(practice), api.trials_left // (rounds + 1)))]
+    shown = choose_shown(practice)
+    request = build_request(files, world, practice, shown)
+    notes, probes = [], []
+    seen = 0  # replies so far
+    for turn in range(rounds):
+        if api.calls_left <= 0 or api.trials_left < len(tested):
+            break
+        count = 2 if turn == 0 and api.calls_left >= 4 else 1
+        text = request
+        if drafts:
+            best = best_of(drafts)
+            if best["local"] is None:
+                best["local"] = diagnose(best["files"], tested, best["scores"], clock)
+            try:
+                text += describe(drafts, practice, shown, probes)
+            except Exception:
+                traceback.print_exc()
+                text += (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1. Write a better version of it.\n"
+                         + show(best["files"]) + "\n" + "\n".join(probes))
+        elif probes:
+            text += "\n\n" + "\n".join(probes)
+        if notes:
+            text += "\n\n" + "\n".join(notes)
+        text += "\n" + (PROBE if api.calls_left > count else LAST)
+        replies = ask(api, [text + ANGLES[n] for n in range(count)])
+        base = best_of(drafts)["files"] if drafts else files
+        notes, probes = [], []
+        for number, reply in enumerate(replies):
+            seen += 1
+            changed = parse_files(reply or "")
+            probe = changed.pop("probe.py", None)
+            variants = [(name, changed.pop(name)) for name in sorted(changed)
+                        if re.fullmatch(r"variant_\w+\.py", name)][:MAX_VARIANTS]
+            shared = {**base, **changed}
+            candidates = [(f"reply {seen}", shared)] if changed else []
+            candidates += [(f"reply {seen}, {name}", {**shared, "solve.py": source}) for name, source in variants]
+            if not candidates:
+                notes.append("An earlier reply was unusable: no files found in the required form")
+            waiting = api.calls_left + len(replies) - number - 1  # replies that still need their trials
+            reserve = waiting + (1 if waiting else 0)  # and one variant of the last reply
+            main = None
+            for n, (name, candidate) in enumerate(candidates):
+                if n and api.trials_left < len(tested) * (reserve + 1):
+                    break
+                draft, problem = evaluate(candidate, tested, api)
+                if problem:
+                    notes.append(f"An earlier draft ({name}) was unusable: {problem}")
+                    continue
+                draft["name"] = name
+                draft["order"] = (seen, -n)  # in a tie, the later reply wins, and solve.py before its variants
+                drafts.append(draft)
+                if candidate is shared:
+                    main = draft
+                if draft["score"] > 0.9999:
+                    break
+            if probe and api.calls_left > 0 and not (drafts and best_of(drafts)["score"] > 0.9999):
+                entries = practice
+                if main:
+                    entries = [{**p, **{k: main["results"][p["id"]].get(k) for k in ("submitted", "score")}}
+                               if main["results"].get(p["id"]) else p for p in practice]
+                origin = f"{main['name']}, which scored {main['score']:.3f}" if main else "an unusable draft"
+                output = run_probe(shared if main else base, probe, entries, clock)
+                probes.append(f"OUTPUT OF A PROBE SCRIPT written with {origin}:\n{output}")
+        if drafts and best_of(drafts)["score"] > 0.9999:
+            break
+
+
+def evaluate(files, tested, api):
+    """(draft, None), or (None, what is wrong with it)."""
+    problem = check(files)
+    if problem is None and "solve" not in files.get("solve.py", ""):
+        problem = "solve.py does not define solve(puzzle)"
+    if problem:
+        return None, problem
+    try:
+        report = api.try_out(files, [p["id"] for p in tested])
+        results = {r["id"]: r for r in report["results"]}
+        scores = {p["id"]: (results.get(p["id"]) or {}).get("score") or 0.0 for p in tested}
+    except Exception as exc:
+        return None, f"the try-out failed: {clip(repr(exc), 500)}"
+    return {"files": files, "scores": scores, "score": sum(scores.values()) / len(tested), "results": results,
+            "error": report.get("error"), "log": report.get("log"), "local": None}, None
+
+
+def ask(api, prompts):
+    try:
+        if len(prompts) == 1:
+            return [api.ask(prompts[0])]
+        return list(api.ask_many(prompts) or [])
+    except Exception:
+        return []
+
+
+def best_of(drafts):
+    return max(drafts, key=lambda d: (round(d["score"], 6), d["order"]))
+
+
+def choose_shown(practice):
+    """Ids of the puzzles printed in the request. The last quarter is held back as an honest check."""
+    keep = len(practice) if len(practice) < 20 else len(practice) - len(practice) // 4
+    shown, used = [], 0
+    for p in practice[:keep]:
+        size = len(show_puzzle(p))
+        if shown and used + size > SHOWN_CHARS:
+            break
+        shown.append(p["id"])
+        used += size
+    return set(shown)
+
+
+def build_request(files, world, practice, shown):
+    parts = [SOLVER, "\nTHE WORLD\n" + str(world), "\nTHE FILES AT THE START", show(files),
+             f"\nPRACTICE PUZZLES, {len(shown)} of {len(practice)}. They come in five levels of difficulty, in turn."]
+    parts += [show_puzzle(p) for p in practice if p["id"] in shown]
+    return "\n".join(parts)
+
+
+def clip(text, size):
+    text = str(text)
+    if len(text) <= size:
+        return text
+    return text[:size * 2 // 3] + f" ...[{len(text) - size} characters cut]... " + text[-(size // 3):]
+
+
+def dump(value, size=PUZZLE_CHARS):
+    try:
+        return clip(json.dumps(value), size)
+    except (TypeError, ValueError):
+        return clip(repr(value), size)
+
+
+def show_puzzle(p):
+    return f"--- {p['id']}\npuzzle: {dump(p['puzzle'])}\nanswer: {dump(p['answer'])}"
+
+
+def mean(values):
+    values = list(values)
+    return f"{sum(values) / len(values):.2f}" if values else "n/a"
+
+
+def per_level(scores, practice):
+    return ", ".join(mean(scores[p["id"]] for n, p in enumerate(practice) if n % 5 == k and p["id"] in scores)
+                     for k in range(5))
+
+
+def describe(drafts, practice, shown, probes):
+    best = best_of(drafts)
+    scores, local = best["scores"], best["local"] or {}
+    parts = ["\n\nALL DRAFTS SO FAR, with the mean score and the mean per level, easiest first:"]
+    parts += [f"- {d['name']}: {d['score']:.3f} ({per_level(d['scores'], practice)})" for d in drafts]
+    parts.append(f"\nTHE BEST DRAFT SO FAR is {best['name']}. It scored {best['score']:.3f} out of 1 on {len(scores)} "
+                 "practice puzzles. Write a better version of it. The draft:")
+    parts.append(show(best["files"]))
+    unseen = [s for i, s in scores.items() if i not in shown]
+    if unseen:
+        parts.append(f"Mean on the puzzles printed above: {mean(s for i, s in scores.items() if i in shown)}; "
+                     f"on puzzles not printed above: {mean(unseen)}. A gap points to rules guessed wrongly.")
+    if best["error"]:
+        parts.append("First error: " + clip(best["error"], 2500))
+    if best["log"]:
+        parts.append("It printed: " + clip(best["log"], 2000))
+    if local:
+        parts.append(f"Slowest of {len(local)} puzzles timed: {max(t for t, _ in local.values()):.2f} s of the 2 s allowed.")
+
+    failed = [(n % 5, p) for n, p in enumerate(practice) if scores.get(p["id"], 1) < 0.9999]
+    parts.append(f"\nIt earned less than 1 on {len(failed)} puzzles. Some of them:")
+    fresh = [f for f in failed if f[1]["id"] not in shown]
+    known = [f for f in failed if f[1]["id"] in shown]
+    # new evidence first, then the puzzles printed above, then whatever still fits
+    chosen = (fresh[:FRESH] + known + fresh[FRESH:])[:FAILED]
+    used = 0
+    for level, p in chosen:
+        i = p["id"]
+        text = f"--- {i} (printed above)\nanswer: {dump(p['answer'], 3000)}" if i in shown else show_puzzle(p)
+        text += (f"\nthe draft said: {dump((best['results'].get(i) or {}).get('submitted'), 3000)}"
+                 f"\nscore {scores[i]:.2f}, level {level + 1}")
+        if i in local:
+            seconds, trouble = local[i]
+            text += f", {seconds:.2f} s" + (f"\n{trouble}" if trouble else "")
+        if used and used + len(text) > FAILED_CHARS:
+            continue
+        used += len(text)
+        parts.append(text)
+
+    others = [d for d in drafts if d is not best]
+    if others:
+        def gains(d):
+            return {i: d["scores"][i] - s for i, s in scores.items() if d["scores"][i] > s + 1e-9}
+        other = max(others, key=lambda d: (sum(gains(d).values()), d["score"]))
+        better = gains(other)
+        parts.append(f"\nANOTHER DRAFT, {other['name']}, scored {other['score']:.3f}. It did better than the best one on: "
+                     f"{', '.join(map(str, better)) or 'no puzzle'}.")
+        source = show(other["files"])
+        if len(source) <= OTHER_CHARS:
+            parts.append("Take over what it does better, and do not repeat what made it worse. Its source:\n" + source)
+    parts += ["\n" + text for text in probes]
+    parts.append("\nFind the cause behind the failures before you write: a rule misread, a case not handled, too weak a "
+                 "search, or too little time. Trace at least one failure by hand. Scores between 0 and 1 show how partial "
+                 "credit is given: work that out, and where a full solution is out of reach, aim for the most credit. "
+                 "Doubt the rules in the docstring of the draft that the failures contradict. Fix causes, not single "
+                 "puzzles, and keep what already works. If the approach itself is the limit, replace it.")
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------- running code locally
+
+def write_files(folder, files):
+    for name, text in files.items():
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+
+def diagnose(files, practice, scores, clock):
+    """{id: (seconds, trouble)} for failed puzzles first, then for some solved ones. Empty if anything goes wrong."""
+    if clock["left"] < 70:
+        return {}
+    start = time.time()
+    chosen = sorted(practice, key=lambda p: scores[p["id"]] > 0.9999)[:DIAGNOSED]
+    try:
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as tools:
+            write_files(folder, files)
+            write_files(tools, {"runner.py": RUNNER})
+
+            def run(p):
+                try:
+                    done = subprocess.run([sys.executable, os.path.join(tools, "runner.py"), folder], cwd=folder,
+                                          input=json.dumps(p["puzzle"]), capture_output=True, text=True, timeout=4)
+                    if "\n@@" not in done.stdout:
+                        return p["id"], (0.0, f"the process died: {clip(done.stderr, 600)}")
+                    seconds, trouble = json.loads(done.stdout.rsplit("\n@@", 1)[1])
+                    if seconds > 1.95:
+                        trouble += " TOO SLOW: over the limit of 2 seconds"
+                    return p["id"], (seconds, trouble)
+                except subprocess.TimeoutExpired:
+                    return p["id"], (4.0, "TOO SLOW: still running after 4 seconds")
+                except Exception as exc:
+                    return p["id"], (0.0, f"the local run failed: {clip(repr(exc), 200)}")
+
+            with ThreadPoolExecutor(2) as pool:
+                return dict(pool.map(run, chosen))
+    except Exception:
+        return {}
+    finally:
+        clock["left"] -= time.time() - start
+
+
+def run_probe(files, probe, practice, clock):
+    if clock["left"] < PROBE_SECONDS:
+        return "(not run: no time left)"
+    start = time.time()
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            write_files(folder, {**files, "probe.py": probe, "practice.json": json.dumps(practice, default=repr)})
+            path = os.path.join(folder, "output.txt")
+            ending = ""
+            with open(path, "w", encoding="utf-8") as out:
+                try:
+                    subprocess.run([sys.executable, "-u", "-c", PROBE_LAUNCHER], cwd=folder, stdin=subprocess.DEVNULL,
+                                   stdout=out, stderr=subprocess.STDOUT, timeout=PROBE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    ending = "\n(stopped: out of time)"
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                return (clip(handle.read(), 5000) or "(it printed nothing)") + ending
+    except Exception as exc:
+        return f"(could not be run: {clip(repr(exc), 200)})"
+    finally:
+        clock["left"] -= time.time() - start
+
+
+# ---------------------------------------------------------------- writing the next improver
+
+def rewrite(files, record, api):
+    budget = {"calls": 4, "trials": 400, **(record.get("budget") or {})}
+    request = "\n".join([IMPROVER % budget, "\nTHE PROGRAM", show(files),
+                         "\nITS LAST JOB", clip(json.dumps(record, default=repr), 20000)])
+    working, base, feedback = None, files, ""
+    for _ in range(2):
+        changed = parse_files((ask(api, [request + feedback]) or [None])[0] or "")
+        if not changed:
+            if not feedback:
+                feedback = "\n\nYour last reply was unusable: no files found in the required form"
+            continue
+        draft = {**base, **changed}
+        problem = check(draft) or check_names(draft) or toy_run(draft)
+        if problem is None:
+            working = draft
+            outcome = "It passed the run in the toy world."
+        else:
+            outcome = "It FAILED the check before acceptance:\n" + clip(problem, 4000)
+        base = draft
+        feedback = ("\n\nYOUR DRAFT\n" + show(draft) + "\n" + outcome +
+                    "\nLook it over for mistakes and weak spots, and write the final version. Files you leave out stay "
+                    "as they are in the draft.")
+    return working or files
+
+
+def check_names(files):
+    if "improve.py" not in files:
+        return "improve.py is missing"
+    for name in files:
+        if not name.startswith("improve"):
+            return f"the file name {name} does not start with improve"
+    for wanted in ("improve", "rewrite"):
+        if not re.search(rf"\b{wanted}\b", files["improve.py"]):
+            return f"improve.py does not define {wanted}()"
+    return None
+
+
+def toy_run(files):
+    """Run an improver with a fake api. Returns what went wrong, or None."""
+    try:
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as tools:
+            write_files(folder, files)
+            write_files(tools, {"harness.py": HARNESS})
+            done = subprocess.run([sys.executable, os.path.join(tools, "harness.py"), folder], cwd=folder,
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            return None if done.returncode == 0 else (done.stderr[-3500:] or f"exit code {done.returncode}")
+    except subprocess.TimeoutExpired:
+        return "it did not finish in the toy world in time"
+    except OSError:
+        return None  # processes cannot be started here, which says nothing about the draft
+
+
+# ---------------------------------------------------------------- files in requests and replies
+
+def show(files):
+    return "\n".join(f"=== FILE: {name} ===\n{text}\n{END}" for name, text in sorted(files.items()))
+
+
+def parse_files(reply):
+    reply = reply.replace("\r\n", "\n")
+    found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)^" + END, reply, flags=re.S | re.M)
+    if not found:  # a single file whose last line was forgotten; if it was cut off, it will hardly compile
+        found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*)\Z", reply, flags=re.S | re.M)
+    files = {}
+    for name, text in found:
+        fenced = re.fullmatch(r"\s*```\w*\n(.*?)\n?```\s*", text, flags=re.S)
+        files[name] = fenced.group(1) + "\n" if fenced else text
+    return files
+
+
+def check(files):
+    if not files:
+        return "no files found in the required form"
+    if len(files) > 10:
+        return "more than 10 files"
+    if sum(len(text.encode("utf-8", "replace")) for text in files.values()) > 100000:
+        return "the files are larger than 100 KB in all"
+    for name, text in files.items():
+        if not re.fullmatch(r"[A-Za-z0-9_]+\.py", name):
+            return f"{name} is not an allowed file name"
+        try:
+            compile(text, name, "exec")
+        except (SyntaxError, ValueError) as exc:
+            return f"{name} does not compile: {exc}"
+    return None

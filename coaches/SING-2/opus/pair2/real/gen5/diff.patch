@@ -1,0 +1,262 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -7,6 +7,8 @@
+ Solvers tend to score lower on new puzzles than on the practice ones, so a draft that solves all of these is still
+ reviewed for cases they do not show, and among equal scores the later, reviewed version wins.
+ Solvers are told to print the errors they catch, so that a fallback answer does not hide a bug from the next round.
++Calls are few and some have been lost without a draft to show for them. So replies are parsed leniently, an empty or
++cut off reply is named as such in the next request, and an error in one round does not end the search.
+ rewrite() writes the next improver, and accepts only versions that survive a rehearsal with a fake api.
+ """
+ 
+@@ -59,6 +61,8 @@
+ How to do well:
+ - First work out the exact rules. The description may be incomplete or leave details open: check your reading
+   by hand against several practice answers, and let the answers decide where they disagree with it.
++- The world may have constants, tables or rules that are the same in every puzzle but stated nowhere. Infer them from
++  all the practice answers together.
+ - Only new puzzles count. Never store practice answers or tune to single puzzles; find the general rule.
+ - New puzzles will combine the rules in ways the practice puzzles do not. Implement everything the description
+   mentions, even if no practice puzzle needs it, and handle ties, empty or extreme values and larger sizes. Where
+@@ -71,8 +75,12 @@
+ - If the program can check its own answer against the rules, let it do so before returning.
+ - Whoever improves this solver later sees only its source, not your reasoning. Begin solve.py with a docstring
+   of notes: the rules you confirmed and on which puzzles, what is still a guess, and which ideas failed.
++- You have no tools, and nobody will answer questions: this one reply must hold the files themselves. A reply that
++  is cut off or has no files is a lost round, and there are very few. So keep the code compact, and when a doubt
++  cannot be settled in reasonable time, make your best guess, note it in the docstring and send the solver.
+ 
+ {FORM}
++Send solve.py first, then the other files.
+ """
+ 
+ VARIANTS = """
+@@ -84,17 +92,17 @@
+ """
+ 
+ PROBE = f"""
+-You may also add a file named probe.py. It is not part of the solver, and does not replace it: always send the
+-solver too. It is run once, in a folder with your solver files and practice.json (the list of ALL practice
++You may also add a file named probe.py, as the last one. It is not part of the solver, and does not replace it: always
++send the solver too. It is run once, in a folder with your solver files and practice.json (the list of ALL practice
+ puzzles, each {{"id", "puzzle", "answer"}}), for at most {PROBE_SECONDS} seconds on 2 cores, and what it prints (up to
+ {PROBE_CHARS} characters) is shown in the next request, to whoever improves this solver. There are very few rounds, so
+ a good probe is worth much: use it to test every guess about the rules on all the data, to compare several
+-readings of a doubtful rule by how many answers each explains, or to find where predicted and given answers first
+-differ. Where the rules seem settled, let it make new random puzzles like the practice ones, some of them harder,
+-and report crashes, slow cases, invalid answers and disagreements with a simple slow method that is surely right.
+-Also let it count which rules and cases the practice puzzles never exercise. Timings and tracebacks of the solver
+-on the practice puzzles are collected anyway. Print short, labelled findings that can be understood without the
+-source of the probe, the most important first, and guard each test with its own try/except.
++readings of a doubtful rule by how many answers each explains, to fit unknown constants, or to find where predicted
++and given answers first differ. Where the rules seem settled, let it make new random puzzles like the practice ones,
++some of them harder, and report crashes, slow cases, invalid answers and disagreements with a simple slow method that
++is surely right. Also let it count which rules and cases the practice puzzles never exercise. Timings and tracebacks
++of the solver on the practice puzzles are collected anyway. Print short, labelled findings that can be understood
++without the source of the probe, the most important first, and guard each test with its own try/except.
+ Beware: a solver whose deadline uses time.process_time() finds it already past when called repeatedly in one process.
+ To run it on many puzzles, use multiprocessing.Pool(2, maxtasksperchild=1) with chunksize=1.
+ """
+@@ -114,10 +122,17 @@
+ This is the last round: nobody will correct your version, so check it with care. What counts now is only the score on
+ new puzzles: besides the failures you can see, close the gaps that the practice puzzles do not show."""
+ 
++NO_REPLY = """
++
++The last request brought no reply at all, probably because the work on it grew too long. Be more economical: settle
++the most important question first, take your best guess on the rest, and send a complete, compact solver."""
++
+ REFINE = """
+ Write a better version of the best draft. First find out why it loses points: a misread rule, a wrong \
+ answer format, a bug, or too weak or slow a search. Sort the failures by cause, work through a failed puzzle \
+-of each kind by hand to be sure, and use partial scores as clues to what is rewarded. Doubt the notes in the \
++of each kind by hand to be sure, and use partial scores as clues to what is rewarded. Where an answer is valid but \
++earns only part of the points, compare its value with that of the given answer: is the aim misread, or the search too \
++weak? A search that leaves most of the 2 seconds unused has room to grow. Doubt the notes in the \
+ draft where the results speak against them. A new reading of a rule must also agree with the puzzles that are \
+ already solved. Fix the causes that will matter most on new puzzles, think of cases that new puzzles may hold \
+ and these do not, and keep what works. A special case that serves a single puzzle is probably a misread rule: look \
+@@ -161,6 +176,10 @@
+ {FORM}
+ """
+ 
++RECORD_NOTE = """
++(Each entry of "drafts" is one try-out. Fewer drafts than calls means that calls were lost: no reply, an unusable one,
++a reply with only a probe, or an error inside the improver.)"""
++
+ local = {"spent": 0.0}  # seconds of local work in this job
+ 
+ 
+@@ -174,11 +193,16 @@
+     try:
+         search(files, world, practice, api, attempts)
+     except Exception:
+-        if os.environ.get(REHEARSING):
+-            raise
+-        traceback.print_exc()  # and still return the best solver found so far
++        report_error()  # and still return the best solver found so far
+     best = best_of(attempts)
+     return best["files"] if best else files
++
++
++def report_error():
++    """Inside an except block: raise again in a rehearsal, else only print."""
++    if os.environ.get(REHEARSING):
++        raise
++    traceback.print_exc()
+ 
+ 
+ def search(files, world, practice, api, attempts):
+@@ -194,15 +218,24 @@
+     spare = api.trials_left // size - api.calls_left
+     extra = max(0, min(2, spare // len(angles)))
+     opening = request + (VARIANTS % extra if extra else "") + (PROBE if api.calls_left > len(angles) else "")
+-    replies = api.ask_many([opening + angle for angle in angles]) or []
++    try:
++        replies = api.ask_many([opening + angle for angle in angles]) or []
++    except Exception:
++        report_error()
++        replies = []
+     for n, reply in enumerate(replies):
+         waiting = len(replies) - n - 1
+-        note = take(reply, files, tested, practice, api, attempts, extra, waiting) or note
++        try:
++            note = take(reply, files, tested, practice, api, attempts, extra, waiting) or note
++        except Exception:
++            report_error()
+ 
+     # Then refinements of the best draft, or reviews of one that solves everything.
+     stalled = False
+     reviews = 0
+-    while api.calls_left > 0 and api.trials_left >= size:
++    for _ in range(max(0, api.calls_left)):
++        if api.calls_left <= 0 or api.trials_left < size:
++            break
+         best = best_of(attempts)
+         perfect = bool(best) and best["score"] > PERFECT
+         if perfect:
+@@ -212,14 +245,24 @@
+         extra = 0 if perfect else max(0, min(2, api.trials_left // size - api.calls_left))
+         prompt = request + (VARIANTS % extra if extra else "") + (PROBE if api.calls_left > 1 else "")
+         if best:
+-            prompt += describe(best, attempts, tested, shown_ids)
++            try:
++                prompt += describe(best, attempts, tested, shown_ids)
++            except Exception:
++                report_error()
++                prompt += (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1.\n" + show(best["files"])
++                           + "\n" + REFINE)
+         prompt += note
+         if stalled and not perfect:
+             prompt += STALLED
+         if api.calls_left == 1:
+             prompt += LAST
+         count = len(attempts)
+-        note = take(api.ask(prompt), best["files"] if best else files, tested, practice, api, attempts, extra, 0)
++        try:
++            reply = api.ask(prompt)
++            note = take(reply, best["files"] if best else files, tested, practice, api, attempts, extra, 0)
++        except Exception:
++            report_error()
++            note = ""
+         stalled = bool(best) and len(attempts) > count and best_of(attempts)["score"] <= best["score"] + 1e-9
+ 
+ 
+@@ -228,7 +271,11 @@
+ 
+     waiting is the number of other replies still to be tried. Returns a note on what was wrong with the reply, or "".
+     """
+-    changed = parse_files(reply or "")
++    if not (reply or "").strip():
++        return NO_REPLY
++    changed = parse_files(reply)
++    if not changed:
++        changed = loose_solver(reply)
+     probe = changed.pop("probe.py", None)
+     numbered = sorted(name for name in changed if re.fullmatch(r"settings_\d+\.py", name))
+     variants = [changed.pop(name) for name in numbered]
+@@ -237,14 +284,18 @@
+     if not changed and probe:
+         if api.calls_left <= 0:
+             return ""
+-        return ("\n\nThe last reply left the solver as it was and only held a probe. Its output:\n"
++        return ("\n\nThe last reply left the solver as it was and only held a probe. Now send a solver. Its output:\n"
+                 + run_probe(base, probe, practice))
+     draft = {**base, **changed}
+     problem = check(changed, r"[A-Za-z0-9_]+\.py", draft)
+     if problem:
+         note = f"\n\nAn earlier reply was unusable, so it was never tried out: {problem}"
++        if cut_off(reply):
++            note += "\nIt was cut off before its end, so it was too long. Send a shorter one: compact code, no long tables."
+         if changed and sum(map(len, changed.values())) < OTHER_CHARS:
+             note += "\nIts files are below. If their ideas are good, use them without the mistake:\n" + show(changed)
++        elif not changed:
++            note += "\nIt ended like this:\n" + reply.strip()[-3000:]
+         if probe and api.calls_left > 0:  # its findings may still be of use
+             note += "\nThe output of its probe, run with the files it was meant to change:\n"
+             note += run_probe(base, probe, practice)
+@@ -420,12 +471,14 @@
+ # ---------------------------------------------------------------- rewrite
+ 
+ def rewrite(files, record, api):
+-    request = "\n".join([IMPROVER % record["budget"], "\nTHE PROGRAM", show(files), "\nITS LAST JOB", json.dumps(record)])
++    request = "\n".join([IMPROVER % record["budget"], "\nTHE PROGRAM", show(files), "\nITS LAST JOB",
++                         json.dumps(record), RECORD_NOTE])
+     accepted, feedback = None, ""
+     for _ in range(3):
+         if api.calls_left <= 0:
+             break
+-        changed = parse_files(api.ask(request + feedback) or "")
++        reply = api.ask(request + feedback) or ""
++        changed = parse_files(reply)
+         if accepted and not changed:
+             break  # the review found nothing to change
+         base = accepted or files
+@@ -438,6 +491,8 @@
+                         "without any files, and the draft is kept.")
+         else:
+             feedback = f"\n\nYour last reply was unusable: {problem}"
++            if not reply.strip() or cut_off(reply):
++                feedback += "\nIt was empty or cut off, so it was probably too long. Make fewer changes and be brief."
+             if changed:
+                 feedback += "\nIts files were:\n" + show(changed)
+             if accepted:
+@@ -647,12 +702,28 @@
+ 
+ def parse_files(reply):
+     reply = reply.replace("\r\n", "\n")
+-    found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)(?:^" + END + r"|\Z)", reply, flags=re.S | re.M)
++    found = re.findall(r"^[ \t*`]*=== FILE: `?([^\s`]+)`? ===[ \t*`]*\n(.*?)(?:^[ \t*`]*" + END + r"|\Z)", reply,
++                       flags=re.S | re.M)
+     files = {}
+     for name, text in found:
++        if text.strip() == "<full source>":
++            continue  # the form itself, quoted before the real files
+         fenced = re.fullmatch(r"\s*```\w*\n(.*?)^```\s*", text, flags=re.S | re.M)
+         files[name] = fenced.group(1) if fenced else text
+     return files
++
++
++def loose_solver(reply):
++    """The solver from a reply that ignored the form but holds it in a fenced block. {} if there is none."""
++    blocks = re.findall(r"^```\w*[ \t]*\n(.*?)^```", reply.replace("\r\n", "\n"), flags=re.S | re.M)
++    blocks = [b for b in blocks if re.search(r"^def solve\(", b, flags=re.M)]
++    return {"solve.py": max(blocks, key=len)} if blocks else {}
++
++
++def cut_off(reply):
++    """Whether the last file in a reply lacks its closing line."""
++    start = reply.rfind("=== FILE: ")
++    return start >= 0 and END not in reply[start:]
+ 
+ 
+ def check(changed, names, whole):
+@@ -664,7 +735,7 @@
+             return f"the file name {name} is not allowed"
+         try:
+             compile(text, name, "exec")
+-        except (SyntaxError, ValueError) as exc:
++        except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+             return f"{name} does not compile: {exc}"
+     if len(whole) > 10:
+         return "more than 10 files"

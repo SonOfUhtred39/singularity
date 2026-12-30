@@ -1,0 +1,274 @@
+line,from,to,kind,place,change
+line1,coach0,coach1,prompt,improve,Add solver strategy bullets and pre-file session notes instructions to SOLVER
+line1,coach0,coach1,prompt,improve,Add EXPLORING prompt explaining explore.py script and practice.json access
+line1,coach0,coach1,prompt,improve,Print practice puzzles up to 60 KB budget with clipped JSON instead of fixed 10
+line1,coach0,coach1,prompt,improve,Expand failure feedback with per-level means and character-budgeted failed puzzles
+line1,coach0,coach1,prompt,improve,"Add attempt history, session notes, dropped-attempt diffs, repairable files, and round notices"
+line1,coach0,coach1,search,improve,Subsample practice puzzles for trial budget; stop at full score; guard loop exceptions
+line1,coach0,coach1,search,both,Handle code fences in parse_files and add filename size and solve checks
+line1,coach0,coach1,tools,both,Add isolated subprocess runner with timeout and process-group kill plus write_files
+line1,coach0,coach1,tools,improve,Add local explore.py runner with practice.json under shared local time budget
+line1,coach0,coach1,tools,improve,Add parallel local solver diagnose runner to collect tracebacks and processor times
+line1,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls gated on check_improver while keeping last working draft
+line1,coach0,coach1,tools,rewrite,Add toy-world SMOKE test in check_improver to verify candidate improvers
+line1,coach0,coach1,prompt,rewrite,Clip record JSON and show toy-world pass or failure feedback in rewrite()
+line1,coach1,coach2,prompt,improve,Add generalization self-checking failure-grouping and last-round safety advice to prompts
+line1,coach1,coach2,prompt,improve,Add REVIEW prompt for perfect drafts and alt_*.py instructions plus rival diff feedback
+line1,coach1,coach2,prompt,improve,Update EXPLORING for results.json and include latest explore.py source and solved timings
+line1,coach1,coach2,search,improve,Score up to 2 alt_*.py solver alternatives per reply using reserved spare trials
+line1,coach1,coach2,search,improve,Add one post-perfect review round instead of stopping immediately at full score
+line1,coach1,coach2,search,improve,Allow probe-only replies without failing and handle per-draft try_out errors independently
+line1,coach1,coach2,search,both,Recover a trailing file missing END in parse_files when it compiles
+line1,coach1,coach2,tools,improve,Diagnose solved puzzles too and add 800 MB memory limit plus results.json in explore()
+line1,coach1,coach2,tools,rewrite,Extend SMOKE test to cover alt_1.py explore.py perfect review and trial limits
+line1,coach2,coach3,prompt,improve,Add scoring-target clock-check and expected-value inference advice to SOLVER
+line1,coach2,coach3,prompt,improve,Add STALLED prompt describe_losses for dropped drafts and last-round risk-spreading advice
+line1,coach2,coach3,prompt,improve,Expand EXPLORING advice for scoring formulas and skip oversized puzzles instead of stopping
+line1,coach2,coach3,search,improve,Let review stop early on no-file reply and repeat only if reviewed draft breaks
+line1,coach2,coach3,search,rewrite,Let rewrite() review stop early when reply contains no files
+line1,coach2,coach3,prompt,rewrite,Tell rewrite() reviewer it may reply without files if nothing needs changing
+line1,coach2,coach3,tools,rewrite,Add broken-reply case during perfect-score review to SMOKE test
+line1,coach3,coach4,prompt,improve,Warn in SOLVER about generalization drop and add TUNING instructions for tuned/ files
+line1,coach3,coach4,prompt,improve,Show full rival file diffs in describe_rivals and allow tuning explore.py on last round
+line1,coach3,coach4,search,improve,Reserve 3 extra trial shares and score valid tuned/ solvers when trials allow
+line1,coach3,coach4,tools,improve,Read back tuned/ files from explore() and raise local time cap to 480 s
+line1,coach3,coach4,tools,rewrite,Extend SMOKE test with tuned-file explore.py and script-only rounds
+line1,coach4,coach5,prompt,improve,Hold back balanced puzzles on round 1 and report seen vs held-back scores
+line1,coach4,coach5,prompt,improve,Add TIES prompt for sounder tie replacements and STRESS stress-testing prompts
+line1,coach4,coach5,search,improve,Let deliberate solve.py win exact score ties and mark ties as stalled
+line1,coach4,coach5,search,improve,Allow repeated review rounds when stress-test explore.py runs while skipping tuned/
+line2,coach0,coach1,prompt,improve,Add solver strategy bullets to SOLVER plus PROBE instructions and two opening ANGLES
+line2,coach0,coach1,prompt,improve,Print up to 30 puzzles within 60 KB and 10 level-balanced failures within 30 KB
+line2,coach0,coach1,prompt,improve,Report per-level scores all-attempt summaries complementary rival source probe outputs and broken files
+line2,coach0,coach1,search,improve,Run 2 parallel opening drafts via ask_many subsample puzzles stop at 1.0 and guard improve()
+line2,coach0,coach1,search,both,Handle fences and missing END in parse_files; validate filenames file count and size
+line2,coach0,coach1,tools,both,Add run_python subprocess runner with memory/file limits timeout and process-group kill
+line2,coach0,coach1,tools,improve,Add run_probe to execute probe.py with practice.json for 60 s
+line2,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls gated on check and rehearse keeping last working draft
+line2,coach0,coach1,tools,rewrite,Add fake-API rehearse tool testing candidate improvers on a toy world
+line2,coach0,coach1,prompt,rewrite,Show rehearsal outcome broken files and last working files in rewrite() feedback
+line2,coach1,coach2,prompt,improve,Advise process_time and docstring notes in SOLVER and add VARIANTS settings_*.py prompt
+line2,coach1,coach2,prompt,improve,Report seen vs unseen means local timings/troubles and sibling settings.py diffs
+line2,coach1,coach2,search,improve,Score up to 2 alternative settings_*.py files per reply using spare trials
+line2,coach1,coach2,tools,improve,Add parallel run_locally runner measuring processor times and crashes within 400 s budget
+line2,coach1,coach2,tools,both,Move child resource limits into BOOT wrapper script to avoid thread-fork deadlocks
+line2,coach1,coach2,tools,rewrite,Extend rehearsal toy solver to test settings_*.py variants and zero-division crashes
+line2,coach2,coach3,prompt,improve,Add hardest-level advice STALLED prompt Pool timing warning and failure-grouping guidance
+line2,coach2,coach3,prompt,improve,Raise failure/probe limits skip oversized failures and show broken files plus their probes
+line2,coach2,coach3,search,improve,Use 2 parallel opening drafts only when calls_left >= 6 to save feedback rounds
+line2,coach2,coach3,search,improve,Track stalled rounds and run probe.py even when the solver reply was unusable
+line2,coach3,coach4,prompt,improve,Add generalization traceback-printing LAST REFINE REVIEW and synthetic stress-probe instructions
+line2,coach3,coach4,prompt,improve,Report local troubles on solved puzzles (lucky fallbacks and near timeouts) in describe()
+line2,coach3,coach4,search,improve,Add up to 2 post-perfect review rounds instead of stopping immediately at full score
+line2,coach3,coach4,search,improve,Allow probe-only replies and break score ties by fewer local troubles then later round
+line2,coach3,coach4,tools,improve,Detect caught tracebacks in run_locally and time last-round drafts for tie-breaking
+line2,coach3,coach4,search,rewrite,Allow rewrite() review to stop early when reply contains no files
+line2,coach3,coach4,prompt,rewrite,Tell rewrite() reviewer to send no files if nothing needs changing
+line2,coach3,coach4,tools,rewrite,Test perfect-score review path in rehearsal DRIVER and raise timeout to 150 s
+line2,coach4,coach5,prompt,improve,Add hidden-constants compactness solve.py-first NO_REPLY partial-score and cut-off feedback
+line2,coach4,coach5,search,improve,Isolate per-round API/describe/take exceptions with report_error and add loose_solver fallback
+line2,coach4,coach5,search,both,Make parse_files tolerate markdown headers ignore placeholders and catch recursion/memory errors
+line2,coach4,coach5,prompt,rewrite,Add RECORD_NOTE explaining lost calls and warn rewrite() on empty or cut-off replies
+line3,coach0,coach1,prompt,improve,Add solver advice probe.py instructions pre-file notes instructions and closing round notices
+line3,coach0,coach1,prompt,improve,Hold back last fifth of puzzles print up to 60 KB and report seen vs unseen means
+line3,coach0,coach1,prompt,improve,Report per-level means 4 failures per level earlier notes and dropped-attempt diffs
+line3,coach0,coach1,search,improve,Subsample tested puzzles stop at full score allow probe-only replies and guard try_out
+line3,coach0,coach1,search,both,Strip code fences in parse_files and check filename count and size limits
+line3,coach0,coach1,tools,both,Add run_script subprocess runner with memory/output limits timeout and process-group kill
+line3,coach0,coach1,tools,improve,Add run_probe executing probe.py with practice.json for 90 s
+line3,coach0,coach1,prompt,rewrite,Add crash-safety advice to IMPROVER and report dry-run results in rewrite()
+line3,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls gated on dry_run while keeping last working draft
+line3,coach0,coach1,tools,rewrite,Add dry_run toy-world test for candidate improvers
+line3,coach1,coach2,prompt,improve,Add variant_*.py instructions describe_variants feedback and probe import tip
+line3,coach1,coach2,prompt,improve,Include per-puzzle processor times in best-draft feedback
+line3,coach1,coach2,search,improve,Score up to 2 variant_*.py replacements per reply using spare trials
+line3,coach1,coach2,search,both,Wrap api.ask in ask() helper so API exceptions return None
+line3,coach1,coach2,tools,improve,Add TIMER script and measure_time to fork and time puzzles locally up to 45 s
+line3,coach1,coach2,tools,rewrite,Add VARIANT case and non-negative trials assertion to DRY_RUN
+line3,coach2,coach3,prompt,improve,Add scoring self-check generalization and attempts.json instructions plus higher note/probe limits
+line3,coach2,coach3,prompt,improve,Add show_history all-attempt summary and scoring_evidence non-exact scoring analysis
+line3,coach2,coach3,search,improve,Guard prompt/probe/timing calls with safely() and to_json() against formatting errors
+line3,coach2,coach3,search,both,Catch general Exception during compile check in check()
+line3,coach2,coach3,tools,improve,Write attempts.json with all prior results into run_probe directory
+line3,coach2,coach3,prompt,rewrite,Clip record JSON safely via to_json in rewrite()
+line3,coach3,coach4,prompt,improve,Add closing_review prompt and advise scoring reconstruction and synthetic stress tests in probe.py
+line3,coach3,coach4,search,improve,Add one post-perfect review round keeping replacement if it retains full marks
+line3,coach3,coach4,tools,improve,Raise PROBE_SECONDS to 120 and run measure_time on perfect drafts too
+line3,coach3,coach4,search,rewrite,Stop rewrite() review early when merged draft equals last good draft
+line3,coach3,coach4,prompt,rewrite,Tell rewrite() reviewer to send no files if nothing needs changing
+line3,coach3,coach4,tools,rewrite,Test both 0.5 and 1.0 top-score jobs in DRY_RUN
+line3,coach4,coach5,prompt,improve,Add stale no-progress push multi-session review stress-probe prompt ensemble hint and search-family tip
+line3,coach4,coach5,search,improve,Allow repeated post-perfect review rounds with probes until no files sent; track stale rounds
+line3,coach4,coach5,search,both,Allow parse_files to recover a trailing file missing its END line
+line4,coach0,coach1,prompt,improve,Add solver advice in SOLVER two opening ANGLES and PROBE instructions
+line4,coach0,coach1,prompt,improve,Hold back last quarter on round 1 print up to 60 KB and report seen vs unseen averages
+line4,coach0,coach1,prompt,improve,Show level-balanced failures up to 30 KB crash notes probe output and second draft comparison
+line4,coach0,coach1,search,improve,Run 2 parallel opening drafts subsample tested puzzles stop at 1.0 and guard improve()
+line4,coach0,coach1,search,both,Strip fences in parse_files and validate filenames sizes and required functions
+line4,coach0,coach1,tools,both,Add improve_tools.py subprocess run_script with 900 MB memory limit and process-group kill
+line4,coach0,coach1,tools,improve,Add run_probe and crash_notes runner for unanswered puzzles in improve_tools.py
+line4,coach0,coach1,prompt,rewrite,Add conservative-change and overfitting advice to IMPROVER; clip record and report dry-run outcome
+line4,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls gated on dry_run and stop early on empty review
+line4,coach0,coach1,tools,rewrite,Add synthetic doubling-world dry_run test in improve_tools.py
+line4,coach1,coach2,prompt,improve,Add VARIANTS prompt END reminder probe-only warning bold-change advice and brief-retry note
+line4,coach1,coach2,prompt,improve,Show broken reply files and variant scores/sources in notes
+line4,coach1,coach2,search,improve,Score up to 3 variant_*.py alternatives per reply using spare trials and place()
+line4,coach1,coach2,search,improve,Isolate per-round exceptions with plain fallback retry with brief prompt and cap at 12 turns
+line4,coach1,coach2,search,both,Add lenient missing-END parsing in parse_files and catch recursion/memory errors in check
+line4,coach1,coach2,search,rewrite,Guard rewrite() with try/except so exceptions still return the last passing draft
+line4,coach2,coach3,prompt,improve,Add full-feature coverage docstring notes LAST prompt and raise SHOWN_CHARS/FAILED_CHARS
+line4,coach2,coach3,prompt,improve,Persist probe findings across all rounds and report local run_notes for wrong and solved puzzles
+line4,coach2,coach3,tools,improve,Generalize crash_notes to run_notes covering unanswered wrong and hard solved puzzles; raise output limits
+line4,coach3,coach4,prompt,improve,Add REVIEW prompt core.py variant switch example and never-solved puzzle warning
+line4,coach3,coach4,search,improve,Let repaired drafts win ties add one post-perfect review round and scope plain fallback
+line4,coach4,coach5,prompt,improve,Add self-check advice stress-test PROBE guidance and partial-credit / alternative-answer notices
+line4,coach4,coach5,search,improve,Allow a second post-perfect review after a probe and pick companion rival by score gain
+line4,coach4,coach5,tools,both,Run subprocesses unbuffered with -u -X utf8 in run_script to keep partial output
+line4,coach4,coach5,tools,rewrite,Add perfect-score job with probe variant and empty reply to DRY_RUN
+line5,coach0,coach1,prompt,improve,Add solver guidance in SOLVER PROBE instructions and two opening ANGLES
+line5,coach0,coach1,prompt,improve,Hold back last quarter print up to 70 KB and report seen/unseen and per-level means
+line5,coach0,coach1,prompt,improve,Show 14 level-balanced failures with timings/tracebacks slowest time rival draft and probe outputs
+line5,coach0,coach1,search,improve,Run 2 parallel opening drafts subsample puzzles prefer later ties stop at 1.0 and guard improve()
+line5,coach0,coach1,search,both,Strip fences in parse_files and enforce filename file-count and size limits in check
+line5,coach0,coach1,tools,improve,Add parallel diagnose runner and run_probe launcher within 330 s local time budget
+line5,coach0,coach1,prompt,rewrite,Document toy-world test contract and caution in IMPROVER; clip record and report outcome
+line5,coach0,coach1,search,rewrite,Gate rewrite() acceptance on check_names and toy_run keeping last working draft
+line5,coach0,coach1,tools,rewrite,Add toy_run HARNESS testing candidate improvers on a synthetic add-one world
+line5,coach1,coach2,prompt,improve,Add docstring handoff advice VARIANT prompt expanded PROBE advice and docstring skepticism
+line5,coach1,coach2,prompt,improve,Persist probe outputs across all rounds and raise PROBE_CHARS to 8000
+line5,coach1,coach2,search,improve,Score optional variant.py replacement with spare trials and filter disallowed filenames
+line5,coach1,coach2,search,both,Allow parse_files to recover a trailing file missing END
+line5,coach1,coach2,tools,improve,Skip diagnose on last round pass variant.py into run_probe and raise LOCAL_SECONDS to 380
+line5,coach2,coach3,prompt,improve,Add generalization ITIMER_PROF guard LAST prompt stress-probe tip and all-draft score list
+line5,coach2,coach3,search,improve,Add confirm() to re-score up to 3 close contenders at the end with spare trials
+line5,coach3,coach4,prompt,improve,Add REVIEW STUCK CAUSES results.json docs per-puzzle best-other score and broken-reply source
+line5,coach3,coach4,search,improve,Add one post-perfect review rank solve.py over variant.py on ties and deduplicate confirm()
+line5,coach3,coach4,tools,improve,Write results.json via pack_results into the probe.py folder
+line5,coach4,coach5,prompt,improve,Add TUNE prompt explaining tune.py local tuning that writes variant.py
+line5,coach4,coach5,search,improve,Run tune.py before scoring variant.py including last round and score validated tuned variant.py
+line5,coach4,coach5,tools,improve,Unify run_probe into run_script with process-group kill tuned-file readback and 480 s local budget
+line6,coach0,coach1,prompt,improve,Add solver guidance in SOLVER plus EXPLORE LAST and SECOND_VIEW prompts
+line6,coach0,coach1,prompt,improve,Hold back last quarter up to 60 KB and report seen/unseen and per-level means
+line6,coach0,coach1,prompt,improve,Show 8 level-balanced failures with local diagnosis notes quoted rival drafts explore output and broken replies
+line6,coach0,coach1,search,improve,Run 2 parallel opening drafts subsample puzzles prefer later ties stop at 1.0 and guard take/describe
+line6,coach0,coach1,search,both,Strip fences in parse_files and check filename count and size limits
+line6,coach0,coach1,tools,both,Add run_local subprocess runner with CPU memory and output LIMITS
+line6,coach0,coach1,tools,improve,Add run_explore and per-failure diagnose runners within 400 s local budget
+line6,coach0,coach1,prompt,rewrite,Add crash-safety sentence to IMPROVER; clip record and report smoke-test outcome
+line6,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls stopping after 2 passing drafts gated on smoke test
+line6,coach0,coach1,tools,rewrite,Add fake-API smoke test verifying candidate improvers on a toy world
+line6,coach1,coach2,prompt,improve,Add traceback-printing advice options.py rival-settings prompt STUCK prompt and refined EXPLORE
+line6,coach1,coach2,search,improve,Replace parallel opening drafts with sequential chain reserve trials and score options_*.py variants
+line6,coach1,coach2,search,both,Allow parse_files to recover a trailing file missing END
+line6,coach1,coach2,tools,improve,Raise EXPLORE_SECONDS from 45 to 60
+line6,coach1,coach2,prompt,rewrite,Report caught tracebacks during smoke test in rewrite() feedback
+line6,coach1,coach2,tools,rewrite,Return smoke output and test options.py plus options_b.py in fake solver reply
+line6,coach2,coach3,prompt,improve,Add REVIEW prompt report 6 slowest timings and raise failure/broken character limits
+line6,coach2,coach3,search,improve,Add one post-perfect review round instead of stopping immediately at full score
+line6,coach2,coach3,tools,improve,Replace per-failure diagnose with parallel run_puzzles timing failed and solved puzzles; raise EXPLORE_SECONDS to 90
+line6,coach2,coach3,tools,rewrite,Add perfect-score scenario to SMOKE test and raise timeout to 200 s
+line6,coach3,coach4,prompt,improve,Add simplicity bias stress-testing and options.py tuning instructions plus unseen-gap warning
+line6,coach3,coach4,search,improve,Score explore-tuned options.py including last round; add parse_fenced fallback and empty-reply note
+line6,coach3,coach4,search,both,Strip markdown/paths in parse_files and ignore non-.py files and placeholder blocks
+line6,coach3,coach4,tools,improve,Extend run_local with fetch so run_explore reads back modified options.py
+line6,coach3,coach4,tools,rewrite,Update smoke fake explore.py to write a tuned options.py
+line6,coach4,coach5,prompt,improve,Add scoring and inference advice scored.json docs remaining-session count and experiment source in feedback
+line6,coach4,coach5,search,improve,Treat score ties as no progress via no_progress() for STUCK prompt gating
+line6,coach4,coach5,tools,improve,Write scored.json via scored_answers() into the explore.py directory
+line7,coach0,coach1,prompt,improve,Add solver rules/algorithm advice notes and probe.py docs to SOLVER plus closing notices
+line7,coach0,coach1,prompt,improve,Print puzzles up to 60 KB with per-level means 24 KB failures timing probe output and dropped diffs
+line7,coach0,coach1,search,improve,Subsample puzzles prefer later ties stop at 1.0 allow probe-only replies and guard improve()/try_out
+line7,coach0,coach1,search,both,Handle fences and missing END in parse_files and validate filenames in check
+line7,coach0,coach1,tools,both,Add run subprocess helper with timeout and process-group kill plus write_files
+line7,coach0,coach1,tools,improve,Add parallel local_report timing runner and probe_report with results.json under WORK_SECONDS
+line7,coach0,coach1,prompt,rewrite,Add call-scarcity and crash-safety advice to IMPROVER; clip record and report rehearsal feedback
+line7,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls stopping after 2 passing drafts or empty review
+line7,coach0,coach1,tools,rewrite,Add REHEARSAL toy-world test inside check_improver
+line7,coach1,coach2,prompt,improve,Add solve_b/c variant prompt compare diffs recall/remember history and scoring-reconstruction tip
+line7,coach1,coach2,search,improve,Score up to 2 variants per reply filter stray filenames and enforce 10-file/100 KB limit
+line7,coach1,coach2,tools,improve,Raise PROBE_SECONDS from 90 to 120
+line7,coach1,coach2,tools,rewrite,Add solve_b.py and zero-call cases to REHEARSAL
+line7,coach2,coach3,prompt,improve,Add generalization advice stress-probe tip post-perfect review prompt and 90 KB SHOWN_CHARS
+line7,coach2,coach3,search,improve,Continue review rounds after full score until no files sent; rescue broken solve.py with valid variant
+line7,coach2,coach3,prompt,rewrite,Tell rewrite() reviewer to reply without files if nothing needs changing
+line7,coach2,coach3,tools,rewrite,Add Easy perfect-score review case to REHEARSAL
+line7,coach3,coach4,prompt,improve,Hold back balanced quarter of puzzles on round 1 and report seen vs held-back scores
+line7,coach3,coach4,prompt,improve,Add overview of never-solved/lost puzzles anti-overfitting advice last-round checklist and skip oversized failures
+line7,coach3,coach4,search,both,Wrap api.ask in ask() helper so API exceptions return empty string
+line7,coach4,coach5,prompt,improve,Add partial-credit advice scored.json docs per-failure scores and last-round risk-splitting variant prompt
+line7,coach4,coach5,search,improve,Allow up to 4 variants (solve_b..e.py) on the last round using remaining trials
+line7,coach4,coach5,tools,improve,Collect unique scored answers and write scored.json in probe_report
+line8,coach0,coach1,prompt,improve,Add solver guidance and NOTES instructions to SOLVER plus PROBE LAST and opening SLANTS
+line8,coach0,coach1,prompt,improve,Hold back last fifth of puzzles up to 60 KB and report unseen score and per-level averages
+line8,coach0,coach1,prompt,improve,Add attempt log level-interleaved failures with timings/tracebacks rival source and broken-reply repair feedback
+line8,coach0,coach1,search,improve,Run 2 parallel opening drafts subsample puzzles prefer later ties stop at 1.0 and guard exceptions
+line8,coach0,coach1,search,both,Handle fences and missing END in parse_files; validate filenames sizes and required functions
+line8,coach0,coach1,tools,both,Add run_process subprocess helper with timeout process-group kill and head/tail capture plus write_files
+line8,coach0,coach1,tools,improve,Add parallel measure runner and run_probe within OWN_SECONDS budget
+line8,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls gated on check and smoke_test keeping last working draft
+line8,coach0,coach1,tools,rewrite,Add smoke_test verifying candidate improvers on a toy job
+line8,coach0,coach1,prompt,rewrite,Clip record JSON and show toy-job pass/fail feedback and repairable files in rewrite()
+line8,coach1,coach2,prompt,improve,Add generalization clock-check and inference advice to SOLVER plus VARIANTS prompt and solved timings
+line8,coach1,coach2,search,improve,Reserve SPARE_ROUNDS in choose_tested and score in-file VARIANT switches using spare trials
+line8,coach1,coach2,tools,improve,Include 4 hard solved puzzles in measure() and raise PROBE_SECONDS to 80
+line8,coach1,coach2,search,rewrite,Allow rewrite() review to stop early when reply contains no files
+line8,coach1,coach2,prompt,rewrite,Tell rewrite() reviewer to reply KEEP if nothing is worth changing
+line8,coach1,coach2,tools,rewrite,Update smoke_test toy solver to declare VARIANTS = 2
+line8,coach2,coach3,prompt,improve,Add world-constants self-check results.json docs TUNE tuned.py prompt and unseen-gap warning
+line8,coach2,coach3,search,improve,Score probe-written tuned.py including last round and add play_off on untested puzzles
+line8,coach2,coach3,tools,improve,Write results.json and read back modified tuned.py in run_probe; raise PROBE_SECONDS to 100
+line8,coach2,coach3,tools,rewrite,Test 40- and 130-puzzle worlds plus tuned.py and probe.py in SMOKE
+line8,coach3,coach4,prompt,improve,Add expected-score multi-method advice HARDEN prompt better/worse lists never-solved list stall note and show_alternatives
+line8,coach3,coach4,search,improve,Add widen() testing perfect drafts on more puzzles followed by one HARDEN review round
+line8,coach3,coach4,tools,rewrite,Add perfect-score 130-puzzle case to SMOKE
+line8,coach4,coach5,prompt,improve,Update VARIANTS with HOW_SCREENED/HOW_TRIED for up to 12 screened variants and report exact-match counts
+line8,coach4,coach5,search,improve,Gate local variant screening on exact_tells and rank top variants before api.try_out
+line8,coach4,coach5,tools,improve,Add screen same and run_solver to run and exact-match up to 12 variants locally
+line8,coach4,coach5,tools,rewrite,Raise smoke_test timeout from 120 s to 150 s
+line9,coach0,coach1,prompt,improve,Add solver guidance in SOLVER plus PROBE instructions opening ANGLES and closing
+line9,coach0,coach1,prompt,improve,Print puzzles up to 70 KB with levels per-level means timings 14 failures rival draft and probe outputs
+line9,coach0,coach1,search,improve,Run 2 parallel opening drafts subsample puzzles prefer later ties stop at 1.0 and guard rounds
+line9,coach0,coach1,search,both,Strip code fences and tolerate missing END line in parse_files
+line9,coach0,coach1,tools,both,Add run_script subprocess runner with memory/output limits timeout and process-group kill
+line9,coach0,coach1,tools,improve,Add probe.py execution plus local timing and diagnose runners (ONE)
+line9,coach0,coach1,search,rewrite,Allow up to 3 rewrite calls gated on check_improver and smoke stopping after second pass
+line9,coach0,coach1,tools,rewrite,Add smoke toy-world test checking improver behavior and absence of tracebacks
+line9,coach0,coach1,prompt,rewrite,Show smoke-test pass/fail and repairable draft in rewrite() feedback
+line9,coach1,coach2,prompt,improve,Add unseen-case advice variant_text prompt ALL ATTEMPTS with unified diffs gains and bold-change advice
+line9,coach1,coach2,search,improve,Score up to 3 variant_*.py alternatives per reply with solve.py winning ties; pick rival by gains
+line9,coach1,coach2,tools,improve,Add 420 s run_local budget raise TIMED to 10 and PROBE_SECONDS to 50
+line9,coach1,coach2,tools,rewrite,Add variant_1.py test case to SMOKE
+line9,coach2,coach3,prompt,improve,Add relative-clock advice probe file-writing docs LAST REPAIR REVIEW and broken-draft display
+line9,coach2,coach3,search,improve,Score probe-written solver files before variants add one post-perfect review and check 10-file/100 KB limit
+line9,coach2,coach3,tools,improve,Read back probe-written .py files via collect() patch clocks in ONE and reserve probe time
+line9,coach2,coach3,tools,rewrite,Extend SMOKE with probe writing settings.py broken replies and perfect-score review
+line9,coach3,coach4,prompt,improve,Add FIRST LOW STUCK round-indexed notes and attempts.json docs in PROBE
+line9,coach3,coach4,search,improve,Replace parallel opening drafts with sequential chain up to 20 turns and allow probe/variant-only replies
+line9,coach3,coach4,tools,improve,Write attempts.json via history() into probe.py directory
+line9,coach3,coach4,tools,rewrite,Add ONLY_PROBE test case to SMOKE
+line9,coach4,coach5,prompt,improve,Add interaction advice stress-probe purpose UNUSABLE unsolved list and richer LAST/STUCK/REVIEW feedback
+line9,coach4,coach5,search,improve,Cache scores for identical file dicts repeat perfect reviews until unchanged/no-probe and cache describe()
+line9,coach4,coach5,tools,improve,Raise PROBE_SECONDS to 90 and LOCAL_SECONDS to 480
+line9,coach4,coach5,tools,rewrite,Add broken-then-empty-reply test case to SMOKE
+line10,coach0,coach1,prompt,improve,Add solver guidance and pre-file notes in SOLVER plus PROBING and opening ANGLES
+line10,coach0,coach1,prompt,improve,Print puzzles up to 70 KB with levels per-level means 15 failures rival notes/source probes and unusable files
+line10,coach0,coach1,search,improve,Run 2 parallel opening drafts subsample puzzles prefer later ties keep going past 1.0 and guard improve()
+line10,coach0,coach1,search,both,Add unfence and optional lenient missing-END parsing in parse_files
+line10,coach0,coach1,tools,both,Add run_script subprocess runner with memory/file limits timeout and process-group kill plus write_files
+line10,coach0,coach1,tools,improve,Add run_probe executing probe.py with practice.json for 60 s
+line10,coach0,coach1,prompt,rewrite,Add crash-safety sentence to IMPROVER; clip record and report dry-run outcome
+line10,coach0,coach1,search,rewrite,Keep last accepted version in rewrite() gated on check_improver
+line10,coach0,coach1,tools,rewrite,Add DRY_RUN toy-world verification inside check_improver
+line10,coach1,coach2,prompt,improve,Add inside-solve clock and diagnostic-printing advice plus local_summary/local_line and notes skepticism
+line10,coach1,coach2,search,improve,Allow probe-only replies even before any working draft exists
+line10,coach1,coach2,search,both,Let lenient parse_files end a file at the next FILE header as well as END
+line10,coach1,coach2,tools,improve,Add parallel run_local solver runner collecting per-puzzle times crashes and prints; run scripts unbuffered
+line10,coach1,coach2,tools,rewrite,Add PROBED and PROBE_ONLY cases to DRY_RUN and raise timeout to 150 s
+line10,coach2,coach3,prompt,improve,Add SWITCHING prompt for switches.json and switch_summary feedback
+line10,coach2,coach3,search,improve,Reserve 2 extra trial shares greedily score switches.json overrides and isolate per-reply errors
+line10,coach2,coach3,tools,rewrite,Add SWITCHED case to DRY_RUN and raise timeout to 200 s
+line10,coach3,coach4,prompt,improve,Add partial-credit optimization advice multi-method combination advice and better_answer per failure
+line10,coach3,coach4,search,improve,Add use_leftovers for untried switches and AST constants() check skipping invalid or duplicate switches
+line10,coach4,coach5,prompt,improve,Add scoring_facts exact-vs-differing score summary and scores.json docs in PROBING
+line10,coach4,coach5,tools,improve,Run probe after scoring with scores.json and enforce shared 400 s LOCAL_TOTAL via timed()
+line10,coach4,coach5,tools,rewrite,Assert in DRY_RUN that improve() printed no caught internal-error markers

@@ -1,0 +1,411 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -1,9 +1,11 @@
+ """An improver of programs.
+ 
+ improve() builds a solver for a world: two independent drafts, then refinements of the best one. Every request
+-carries as many practice puzzles as fit. A reply may bring a probe.py, an experiment on the practice puzzles that is
+-run here and whose output goes into the next requests, and variants of solve.py, which are scored with spare trials.
+-The spare trials are spread over all rounds, so that the last one can still try variants.
++carries as many practice puzzles as fit. A reply may bring a probe.py, a program that is run here on the practice
++puzzles. Its output goes into the next requests, and solver files that it writes (fitted constants, the winner among
++rival rules) are scored as an attempt of their own, so even the last reply can still learn from the data. A reply may
++also bring variants of solve.py. Trials not needed by main solvers are shared evenly by the replies.
++A solver that is perfect on the practice puzzles gets one review for cases they do not show.
+ rewrite() writes the next improver: a draft, a smoke test with a fake api, a second look, and the last version that
+ passes the test is returned.
+ """
+@@ -23,11 +25,12 @@
+ FAILED = 14  # failures listed for the best draft
+ CLIP = 1500  # characters of one value in the list of failures
+ SOURCE_CHARS = 50_000  # room for the source of the second draft shown
+-PROBE_SECONDS = 50
++PROBE_SECONDS = 80
+ PROBE_CHARS = 12_000
+ VARIANTS = 3  # most variants of solve.py scored per reply, if there are trials for them
+ TIMED = 10  # practice puzzles run here to measure the processor time
+-LOCAL_SECONDS = 420  # for all probes and timings of one improve(), of the 10 minutes it gets
++LOCAL_SECONDS = 440  # for all probes and timings of one improve(), of the 10 minutes it gets
++PERFECT = 0.9999
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -43,7 +46,8 @@
+ 
+ - solve.py must define solve(puzzle), which returns the answer. It runs in a fresh process for every
+   puzzle, with 2 seconds of processor time and 1 GB of memory. After that it is stopped without an answer,
+-  so keep a fallback ready. time.monotonic() and the other clocks show the processor time used.
++  so keep a fallback ready. time.monotonic() and the other clocks show the processor time used. Take the time when
++  solve() begins and use only differences from it, so that the solver also works where clocks show real time.
+ - No language model is available to it. Python 3.13, standard library only, no network, no files, no other
+   processes.
+ - File names: letters, digits and underscores ending in .py, at most 10 files, 100 KB in all.
+@@ -61,12 +65,26 @@
+ 
+ PROBE = f"""\
+ You cannot run code yourself, but you may add one file named probe.py. It is not part of the solver. It is run once for
+-up to {PROBE_SECONDS} seconds in a directory with your solver files and practice.json, the list of all practice puzzles
+-as {{"id", "puzzle", "answer"}}. The first and last parts of what it prints, {PROBE_CHARS} characters in all, are shown
+-in the next request. Use it to settle open questions about the rules: test rival hypotheses on all practice puzzles
+-and print, with clear labels, which fit and where they break. It can also fit unknown constants, or import your solver
+-and print the intermediate steps of the first puzzles it gets wrong. Print the most telling lines first and flush.
++up to {PROBE_SECONDS} seconds of real time, on 2 cores with 700 MB of memory, in a directory with your solver files and
++practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}. It can serve two purposes:
++- Choosing for you. If it writes or overwrites solver files in its directory, for example a settings.py with constants
++  that solve.py imports, the solver with those files is scored as a further attempt and kept if it is better. So where
++  a rule, a constant or a method is open, make it a setting, let the probe test many combinations on all practice
++  puzzles, and let it write the best one. Prefer few settings and simple rules, as new puzzles count. Your solver files
++  must also work without the probe, with your best guess as the default. Write a file early and again whenever a
++  better setting is found, in case time runs out.
++- Telling you more. The first and last parts of what it prints, {PROBE_CHARS} characters in all, are shown in the next
++  request, if there is one. Test rival hypotheses, print with clear labels which fit and where they break, or print
++  intermediate steps of the first puzzles your solver gets wrong. Print the most telling lines first and flush.
++The probe cannot call the official scorer, so compare with the practice answers or compute the score the description
++implies. Clocks show real time there. A solver that searches until its time limit is slow to run on all puzzles: give
++it a shorter limit in the probe, or fewer puzzles. Guard each part of the probe with its own try, so that one mistake
++does not lose the rest.
+ Always send your best solver as well.
++"""
++
++LAST = """\
++This is the last round. Nobody will read what a probe prints now, so send one only if it writes solver files.
+ """
+ 
+ ANGLES = [
+@@ -74,6 +92,19 @@
+     "Another programmer is writing a solver independently. Be sceptical of the obvious reading of the description, "
+     "look for details in the practice answers that contradict it, and make the solver robust at every level.",
+ ]
++
++REPAIR = """\
++Write a better version. For the failures, find the cause first: a misread rule, a bug, a weak search or a lack of time.
++Look for one cause behind many failures and trace the rule by hand on an easy one. Compare answers with partial scores
++to the expected ones to learn how scoring works. If the approach itself is at its limit, replace it: the best draft is
++kept if your version scores lower, so a bold change is safe. Keep what works, and check that your change does not break
++puzzles that are solved now. Files you leave out stay as in the best draft."""
++
++REVIEW = """\
++The draft solves all practice puzzles, but new ones count. Review it once: look for cases that the description allows
++and no practice puzzle shows, rules that fit the practice puzzles by accident, special cases that will not generalize,
++crashes, and puzzles that could take more than 2 seconds. Correct only what you are sure of and keep the rest as it is.
++Files you leave out stay as in the draft. If nothing needs a change, send solve.py unchanged."""
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -110,13 +141,18 @@
+ 
+ END = "=" * 3 + " END " + "=" * 3
+ GOOD = "=== FILE: solve.py ===\\ndef solve(puzzle):\\n    return puzzle\\n" + END + "\\n"
+-PROBING = GOOD + "=== FILE: probe.py ===\\nprint('hello')\\n" + END + "\\n"
++PROBING = GOOD + "=== FILE: probe.py ===\\nprint('hello')\\nwith open('settings.py', 'w') as f:\\n"
++PROBING += "    f.write('A = 1')\\n" + END + "\\n"
+ PROBING += "=== FILE: variant_1.py ===\\ndef solve(puzzle):\\n    x = 1\\n    return puzzle\\n" + END + "\\n"
++BROKEN = "=== FILE: solve.py ===\\ndef solve(puzzle:\\n" + END + "\\n"
+ 
+ 
+ class Api:
+-    def __init__(self, replies, trials):
++    """Every n-th puzzle is solved, whatever the solver does."""
++
++    def __init__(self, replies, trials, every=3):
+         self.replies, self.calls_left, self.trials_left = list(replies), len(replies), trials
++        self.every = every
+ 
+     def ask(self, prompt):
+         assert isinstance(prompt, str)
+@@ -132,15 +168,19 @@
+         ids = list(ids)
+         assert "solve.py" in files and len(ids) <= self.trials_left
+         self.trials_left -= len(ids)
+-        results = [{"id": i, "submitted": None if n % 3 else 1, "score": 0.0 if n % 3 else 1.0} for n, i in enumerate(ids)]
++        results = [{"id": i, "submitted": None if n % self.every else 1, "score": 0.0 if n % self.every else 1.0}
++                   for n, i in enumerate(ids)]
+         return {"results": results, "error": "an error", "log": "a log"}
+ 
+ 
+ practice = [{"id": f"p{n}", "puzzle": {"n": n}, "answer": n} for n in range(40)]
+-for replies in ([PROBING, None, "nonsense", GOOD], [GOOD] * 4, [PROBING] * 4, [None] * 4):
+-    made = improve.improve({"solve.py": "def solve(puzzle):\\n    return None\\n"}, "A world.", practice, Api(replies, 400))
++START = {"solve.py": "def solve(puzzle):\\n    return None\\n"}
++for replies, every in (([PROBING, None, "nonsense", GOOD], 3), ([GOOD] * 4, 3), ([PROBING] * 4, 3),
++                       ([None] * 4, 3), ([BROKEN, BROKEN, BROKEN, GOOD], 3), ([PROBING] * 4, 1)):
++    made = improve.improve(dict(START), "A world.", practice, Api(replies, 400, every))
+     assert isinstance(made, dict) and "solve.py" in made, "improve() must return the solver files"
+-    if GOOD in replies:
++    assert "probe.py" not in made, "a probe is not part of the solver"
++    if replies[-1]:
+         assert "return puzzle" in made["solve.py"], "improve() must return the best draft, not the files at the start"
+ own = {}
+ for name in glob.glob("improve*.py"):
+@@ -154,11 +194,14 @@
+ '''
+ 
+ # Runs one puzzle in a directory with the solver files, to tell crashes from timeouts and to measure the time.
++# The clocks show processor time, as they do when a solver is scored.
+ ONE = '''\
+ import json
+ import time
+ import traceback
+ 
++time.monotonic = time.perf_counter = time.time = time.process_time
++time.monotonic_ns = time.perf_counter_ns = time.time_ns = time.process_time_ns
+ with open("puzzle.json", encoding="utf-8") as f:
+     puzzle = json.load(f)
+ start = time.process_time()
+@@ -180,23 +223,27 @@
+     count = min(len(practice), max(1, api.trials_left // max(1, api.calls_left)))
+     tested = practice[:count]
+     request, shown = build_request(files, world, practice)
+-    attempts, best = [], None
++    attempts, best, reviewed = [], None, False
+     for turn in range(10):
+-        if api.calls_left <= 0 or (best and best["score"] >= 0.9999):
++        if api.calls_left <= 0:
+             break
++        if best and best["score"] >= PERFECT:
++            if reviewed:
++                break
++            reviewed = True
+         try:
+-            allowed = variants_allowed(api, count)
+-            extra = variant_text(allowed)
++            extra = variant_text(extras(api, count, api.calls_left))
+             if turn == 0 and api.calls_left >= 3:
+                 prompts = [f"{request}\n\nYOUR TASK\n{angle}\n\n{PROBE}\n{extra}\n{closing()}" for angle in ANGLES]
+                 replies = api.ask_many(prompts) or []
+             else:
+-                more = PROBE if api.calls_left > 1 else "This is the last round: send no probe.py.\n"
++                more = PROBE if api.calls_left > 1 else PROBE + LAST
+                 replies = [api.ask(f"{request}{standing(best, attempts, practice, shown)}\n\n{more}\n{extra}\n"
+                                    f"{closing()}")]
+             base = best["files"] if best else files
+-            for reply in replies:
+-                for attempt in judge(reply, base, tested, practice, api, allowed):
++            for n, reply in enumerate(replies):
++                coming = api.calls_left + len(replies) - n  # replies still to be judged, with this one
++                for attempt in judge(reply, base, tested, practice, api, extras(api, count, coming)):
+                     attempts.append(attempt)
+                     if attempt["score"] < 0:
+                         continue
+@@ -208,60 +255,82 @@
+     return best["files"] if best else files
+ 
+ 
+-def variants_allowed(api, count):
+-    """Variants per reply: the trials that no main solver will need, shared evenly by the replies still to come."""
+-    calls = max(1, api.calls_left)
+-    spare = api.trials_left // max(1, count) - calls
+-    return max(0, min(VARIANTS, spare // calls))
++def extras(api, count, coming):
++    """Further attempts one reply may have scored: trials no main solver will need, shared by the replies to come."""
++    coming = max(1, coming)
++    return max(0, (api.trials_left // max(1, count) - coming) // coming)
+ 
+ 
+ def variant_text(allowed):
++    allowed = min(allowed, VARIANTS)
+     if not allowed:
+         return ""
+     names = "one file named variant_1.py" if allowed == 1 else f"variant_1.py up to variant_{allowed}.py"
+     return f"""\
+-Where you cannot decide between readings of a rule or between methods, you may also add {names}.
+-A variant is tried in place of solve.py, next to your other files, and whichever scores best on the practice
+-puzzles is kept. So a variant must define solve(puzzle) itself and cannot import the original solve.py. Put shared code
+-in another file with a setting for the open question, and keep solve.py and the variants short. Send variants only for
+-real doubts, with the most likely choice in solve.py.
++Where you cannot decide between readings of a rule or between methods and a probe cannot decide it either, you may also
++add {names}. A variant is tried in place of solve.py, next to your other files, and whichever scores best
++on the practice puzzles is kept. So a variant must define solve(puzzle) itself and cannot import the original solve.py.
++Put shared code in another file with a setting for the open question, and keep solve.py and the variants short. Send
++variants only for real doubts, with the most likely choice in solve.py. Files written by a probe are scored before
++variants, and take the place of one.
+ """
+ 
+ 
+ def judge(reply, base, tested, practice, api, allowed):
+-    """Turns a reply into attempts, the main one first and then its variants, with scores and the probe's output."""
++    """Turns a reply into scored attempts: the main one, the one with files its probe wrote, and its variants."""
+     found = parse_files(reply)
+     probe = found.pop("probe.py", None)
+     variants = [found.pop(name) for name in sorted(found) if re.fullmatch(r"variant_\w+\.py", name)]
+     found = {name: text for name, text in found.items() if re.fullmatch(r"\w+\.py", name)}
+-    main = new_attempt({**base, **found}, check(found), False)
++    main = new_attempt({**base, **found}, check(found), "")
+     main["probe_source"] = probe or ""
+     if main["problem"] is None:
+         score(main, tested, api)
+     made = [main]
+-    helpers = {name: text for name, text in found.items() if name != "solve.py"}
+-    for text in variants[:allowed]:
+-        changed = {**helpers, "solve.py": text}
+-        attempt = new_attempt({**base, **changed}, check(changed), True)
+-        if attempt["files"] == main["files"]:
+-            continue
+-        lines = difflib.unified_diff(main["files"].get("solve.py", "").splitlines(), text.splitlines(),
+-                                     "solve.py", "variant", lineterm="", n=1)
+-        attempt["diff"] = clip("\n".join(lines), 2 * CLIP)
++
++    def add(start, changed, kind):
++        """Scores another attempt, made by changing the files in start. Returns whether it used trials."""
++        attempt = new_attempt({**start, **changed}, check(changed), kind)
++        if any(attempt["files"] == other["files"] for other in made):
++            return False
++        attempt["diff"] = difference(main["files"], attempt["files"])
+         if attempt["problem"] is None:
+             score(attempt, tested, api)
+         made.append(attempt)
+-    if probe and api.calls_left > 0:
++        return attempt["report"] is not None
++
++    if probe:
++        written = {}
+         output, code = run_local({**main["files"], "practice.json": json.dumps(practice), "probe.py": probe},
+-                                 "probe.py", PROBE_SECONDS)
++                                 "probe.py", PROBE_SECONDS, written)
+         output = clip(output, PROBE_CHARS)
+         if code is None:
+             output += "\n(stopped, it ran out of time)"
+         main["probe"] = output or "(nothing)"
++        if written and allowed > 0 and add(main["files"], written,
++                                           "the solver before it with the files its probe wrote"):
++            allowed -= 1
++    start = max(made, key=lambda a: a["score"])["files"]  # variants also profit from settings the probe found
++    for text in variants[:VARIANTS]:
++        if allowed <= 0:
++            break
++        if add(start, {"solve.py": text}, "a variant of the solver before it"):
++            allowed -= 1
+     return made
+ 
+ 
++def difference(old, new):
++    lines = []
++    for name in sorted(new):
++        if new[name] != old.get(name):
++            lines += difflib.unified_diff(old.get(name, "").splitlines(), new[name].splitlines(), name, name + " (new)",
++                                          lineterm="", n=1)
++    return clip("\n".join(lines), 2 * CLIP)
++
++
+ def new_attempt(files, problem, variant):
++    if problem is None and (len(files) > 10 or sum(len(text.encode()) for text in files.values()) > 100_000):
++        problem = "more than 10 files or 100 KB"
+     return {"files": files, "score": -1.0, "report": None, "problem": problem, "variant": variant, "diff": "",
+             "probe": "", "probe_source": ""}
+ 
+@@ -322,11 +391,15 @@
+     if len(attempts) > 1 or not best:
+         parts.append("\n\nALL ATTEMPTS, in order:")
+         for attempt in attempts:
+-            kind = "a variant of the solver before it" if attempt["variant"] else "a solver"
++            kind = attempt["variant"] or "a solver"
+             result = f"unusable: {attempt['problem']}" if attempt["problem"] else f"scored {attempt['score']:.3f}"
+             parts.append(f"- {kind}, {result}" + (" (the best draft above)" if attempt is best else ""))
+             if attempt["diff"]:
+                 parts.append("  It differed from that solver in this:\n" + attempt["diff"])
++    if not best and attempts:
++        source = show(attempts[-1]["files"])
++        if len(source) <= SOURCE_CHARS:
++            parts.append("\n\nTHE FILES OF THE LAST UNUSABLE ATTEMPT, to repair or replace:\n" + source)
+     others = [a for a in attempts if a is not best and a["report"] and best and a["files"] != best["files"]]
+     if others:  # the one that adds most to the best draft
+         other = max(others, key=lambda a: (sum(x - y for x, y in gains(a, best).values()), a["score"]))
+@@ -344,16 +417,13 @@
+         if attempt["probe"]:
+             parts.append("\n\nAN EARLIER PROBE\n" + clip(attempt["probe_source"], 6000)
+                          + "\nIT PRINTED\n" + attempt["probe"])
+-    if best:
+-        parts.append(
+-            "\n\nYOUR TASK\nWrite a better version. For the failures, find the cause first: a misread rule, a bug, a "
+-            "weak search or a lack of time. Look for one cause behind many failures and trace the rule by hand on an "
+-            "easy one. Compare answers with partial scores to the expected ones to learn how scoring works. If the "
+-            "approach itself is at its limit, replace it: the best draft is kept if your version scores lower, so a "
+-            "bold change is safe. Keep what works, and check that your change does not break puzzles that are solved "
+-            "now. Files you leave out stay as in the best draft.")
++    if not best:
++        task = "There is no working draft yet. Write a complete solver and send all of its files."
++    elif best["score"] >= PERFECT:
++        task = REVIEW
+     else:
+-        parts.append("\n\nYOUR TASK\nThere is no working draft yet. Write a complete solver.")
++        task = REPAIR
++    parts.append("\n\nYOUR TASK\n" + task)
+     return "\n".join(parts)
+ 
+ 
+@@ -377,7 +447,7 @@
+     parts.append("Score per puzzle: " + scores_line(attempt))
+     parts.append("Processor time, of the 2 seconds allowed: " + timing(attempt["files"], practice))
+     failed = [(n % 5, n, p) for n, p in enumerate(practice)
+-              if p["id"] in results and (results[p["id"]]["score"] or 0) < 0.9999]
++              if p["id"] in results and (results[p["id"]]["score"] or 0) < PERFECT]
+     failed.sort(key=lambda f: f[:2])  # the easiest first
+     if len(failed) > FAILED:  # mostly easy ones, and some from the hard end
+         failed = failed[:FAILED - 4] + failed[-4:]
+@@ -398,14 +468,14 @@
+     return "\n".join(parts)
+ 
+ 
+-def run_local(files, main, seconds):
++def run_local(files, main, seconds, written=None):
+     """run_script() within the time that improve() has for scripts."""
+     left = LOCAL_SECONDS - SPENT[0]
+     if left < 3:
+         return "(not run, the improver has no time left for it)", -1
+     start = time.monotonic()
+     try:
+-        return run_script(files, main, min(seconds, left))
++        return run_script(files, main, min(seconds, left), written)
+     finally:
+         SPENT[0] += time.monotonic() - start
+ 
+@@ -419,7 +489,7 @@
+     parts = []
+     first = max(0, len(practice) - TIMED)
+     for n, p in enumerate(practice[first:], first):
+-        if LOCAL_SECONDS - SPENT[0] < 10:
++        if LOCAL_SECONDS - SPENT[0] < PROBE_SECONDS:  # leave time for a probe
+             break
+         output, code = run_one(files, p["puzzle"])
+         found = re.findall(r"after ([\d.]+) s\s*$", output)
+@@ -490,8 +560,9 @@
+ 
+ # ---------------------------------------------------------------- shared
+ 
+-def run_script(files, main, seconds):
+-    """Runs a script in a new directory with these files. Returns its output and exit code, None if it was stopped."""
++def run_script(files, main, seconds, written=None):
++    """Runs a script in a new directory with these files. Returns its output and exit code, None if it was stopped.
++    Python files that it created or changed are added to the dict written, if one is given."""
+     try:
+         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+             for name, text in files.items():
+@@ -510,10 +581,28 @@
+                 except OSError:
+                     pass
+                 process.wait()
++            if written is not None:
++                collect(home, files, main, written)
+             with open(path, encoding="utf-8", errors="replace") as f:
+                 return f.read(), code
+     except Exception as exc:
+         return f"could not run {main}: {exc!r}", -1
++
++
++def collect(home, files, main, written):
++    for name in sorted(os.listdir(home)):
++        path = os.path.join(home, name)
++        if name == main or not re.fullmatch(r"\w+\.py", name) or not os.path.isfile(path):
++            continue
++        try:
++            if os.path.getsize(path) > 100_000:
++                continue
++            with open(path, encoding="utf-8") as f:
++                text = f.read()
++        except (OSError, ValueError):
++            continue
++        if text.strip() and text != files.get(name):
++            written[name] = text
+ 
+ 
+ def limit():

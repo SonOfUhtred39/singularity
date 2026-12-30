@@ -1,0 +1,1140 @@
+{
+ "line1-minus-prompt": {
+  "put_back": [
+   "L1-01",
+   "L1-02",
+   "L1-03",
+   "L1-04",
+   "L1-05",
+   "L1-06",
+   "L1-07",
+   "L1-08",
+   "L1-09",
+   "L1-10",
+   "L1-12",
+   "L1-15",
+   "L1-17",
+   "L1-20",
+   "L1-22",
+   "L1-24"
+  ],
+  "kept_words": [
+   "alternatives_text (shortened) for alternative solvers",
+   "EXPLORING and SCRIPT (shortened) for explore.py",
+   "TUNING (shortened) for tuned versions",
+   "'reply without files' and STRESS (shortened) for the review stop rule"
+  ],
+  "side_effects": "Tool output is shown in a plain list with coach5's limits, and the earlier explore.py source is no longer replayed.",
+  "names_removed": [
+   "FAILED_CHARS",
+   "HOLD_FROM",
+   "SHOWN_CHARS",
+   "STALLED",
+   "TIES",
+   "compare",
+   "describe_held",
+   "describe_losses",
+   "describe_rivals"
+  ],
+  "names_changed": [
+   "EXPLORING",
+   "REVIEW",
+   "SOLVER",
+   "STRESS",
+   "TUNING",
+   "alternatives_text",
+   "build_request",
+   "describe",
+   "improve",
+   "show_puzzle"
+  ]
+ },
+ "line1-minus-search": {
+  "put_back": [
+   "L1-14",
+   "L1-18",
+   "L1-19",
+   "L1-21",
+   "L1-23",
+   "L1-25",
+   "L1-26",
+   "L1-27",
+   "L1-28"
+  ],
+  "kept_words": [],
+  "side_effects": "Tuned versions from explore.py are no longer collected or tried, and the alternative, review, stress and tie texts go with their features.",
+  "names_removed": [
+   "ALT",
+   "ALTERNATIVES",
+   "REVIEW",
+   "STRESS",
+   "TIES",
+   "TUNED",
+   "TUNING",
+   "alternatives_allowed",
+   "alternatives_text",
+   "check_solver",
+   "describe_rivals",
+   "read_tuned",
+   "room_for_tuned",
+   "try_draft"
+  ],
+  "names_changed": [
+   "SCRIPT",
+   "explore",
+   "improve"
+  ]
+ },
+ "line1-minus-tools": {
+  "put_back": [
+   "L1-11",
+   "L1-13",
+   "L1-16"
+  ],
+  "kept_words": [],
+  "side_effects": "A perfect draft now gets a single review; the trial allocation for alternatives is unchanged.",
+  "names_removed": [
+   "DIAGNOSED",
+   "EXPLORE",
+   "EXPLORE_CHARS",
+   "EXPLORE_SECONDS",
+   "EXPLORING",
+   "LOCAL_SECONDS",
+   "RUNNER",
+   "SCRIPT",
+   "STRESS",
+   "TUNED",
+   "TUNING",
+   "diagnose",
+   "explore",
+   "read_tuned",
+   "room_for_tuned"
+  ],
+  "names_changed": [
+   "describe",
+   "improve"
+  ]
+ },
+ "line2-minus-prompt": {
+  "put_back": [
+   "L2-01",
+   "L2-02",
+   "L2-03",
+   "L2-04",
+   "L2-05",
+   "L2-06",
+   "L2-07",
+   "L2-08",
+   "L2-09",
+   "L2-11",
+   "L2-14",
+   "L2-16",
+   "L2-21",
+   "L2-23"
+  ],
+  "kept_words": [
+   "VARIANTS (shortened) for alternative settings files",
+   "PROBE (shortened) for probe.py"
+  ],
+  "side_effects": "The two opening drafts, used only with six or more calls, get identical requests, and local-run output is listed plainly with coach5's limits.",
+  "names_removed": [
+   "ANGLES",
+   "FAILED_CHARS",
+   "LAST",
+   "NO_REPLY",
+   "OTHER_CHARS",
+   "REFINE",
+   "REVIEW",
+   "SHOWN_CHARS",
+   "STALLED",
+   "level_scores",
+   "pick_shown"
+  ],
+  "names_changed": [
+   "FAILED",
+   "PROBE",
+   "SHOWN",
+   "SOLVER",
+   "VARIANTS",
+   "build_request",
+   "describe",
+   "evaluate",
+   "search",
+   "take"
+  ]
+ },
+ "line2-minus-search": {
+  "put_back": [
+   "L2-10",
+   "L2-12",
+   "L2-13",
+   "L2-15",
+   "L2-17",
+   "L2-18",
+   "L2-19",
+   "L2-24",
+   "L2-25"
+  ],
+  "kept_words": [],
+  "side_effects": "Local runs after the last call are skipped because they only served tie-breaking; variant and review texts go with their features.",
+  "names_removed": [
+   "ANGLES",
+   "MANY_CALLS",
+   "REHEARSING",
+   "REVIEW",
+   "REVIEWS",
+   "VARIANTS",
+   "best_of",
+   "evaluate",
+   "loose_solver",
+   "report_error",
+   "search",
+   "take"
+  ],
+  "names_changed": [
+   "describe",
+   "improve"
+  ]
+ },
+ "line2-minus-tools": {
+  "put_back": [
+   "L2-20",
+   "L2-22"
+  ],
+  "kept_words": [],
+  "side_effects": "Ties now go straight to the later round; the general advice to print caught tracebacks stays as solver advice.",
+  "names_removed": [
+   "LOCAL_PUZZLES",
+   "LOCAL_SECONDS",
+   "PROBE",
+   "PROBE_CHARS",
+   "PROBE_SECONDS",
+   "RUNNER",
+   "local",
+   "run_locally",
+   "run_probe"
+  ],
+  "names_changed": [
+   "best_of",
+   "describe",
+   "evaluate",
+   "improve",
+   "search",
+   "take"
+  ]
+ },
+ "line3-minus-prompt": {
+  "put_back": [
+   "L3-01",
+   "L3-02",
+   "L3-03",
+   "L3-04",
+   "L3-05",
+   "L3-06",
+   "L3-07",
+   "L3-08",
+   "L3-09",
+   "L3-10",
+   "L3-11",
+   "L3-12",
+   "L3-14",
+   "L3-16",
+   "L3-19",
+   "L3-21"
+  ],
+  "kept_words": [
+   "probe.py and variant_1.py paragraphs in SOLVER (shortened) for probes and variants",
+   "'Variants of solve.py you may send' for variants",
+   "'send no files, which ends the work' for the review stop rule"
+  ],
+  "side_effects": "Probe output keeps coach5's limit but is shown without its source.",
+  "names_removed": [
+   "FAILED_CHARS",
+   "FAILED_PER_LEVEL",
+   "NOTE_CHARS",
+   "PUZZLE_CHARS",
+   "SOURCE_CHARS",
+   "VARIANT_CHARS",
+   "choose_shown",
+   "compare",
+   "describe_dropped",
+   "describe_variants",
+   "scoring_evidence",
+   "show_history",
+   "show_notes"
+  ],
+  "names_changed": [
+   "SOLVER",
+   "build_request",
+   "closing",
+   "closing_review",
+   "describe",
+   "improve",
+   "measure_time",
+   "run_probe"
+  ]
+ },
+ "line3-minus-search": {
+  "put_back": [
+   "L3-17",
+   "L3-18",
+   "L3-20",
+   "L3-22",
+   "L3-23",
+   "L3-24",
+   "L3-25"
+  ],
+  "kept_words": [],
+  "side_effects": "Variant and review texts go with their features, and probes see one attempt per session.",
+  "names_removed": [
+   "MAX_VARIANTS",
+   "VARIANT_CHARS",
+   "closing_review",
+   "describe_variants",
+   "safely",
+   "split_variants",
+   "variants_allowed"
+  ],
+  "names_changed": [
+   "SOLVER",
+   "closing",
+   "describe",
+   "improve",
+   "run_probe"
+  ]
+ },
+ "line3-minus-tools": {
+  "put_back": [
+   "L3-13",
+   "L3-15"
+  ],
+  "kept_words": [],
+  "side_effects": "Probe-only handling goes with the tools; the rest of the search is unchanged.",
+  "names_removed": [
+   "PROBE",
+   "PROBE_CHARS",
+   "PROBE_SECONDS",
+   "TIMER",
+   "TIMER_SECONDS",
+   "measure_time",
+   "run_probe"
+  ],
+  "names_changed": [
+   "SOLVER",
+   "closing",
+   "closing_review",
+   "improve"
+  ]
+ },
+ "line4-minus-prompt": {
+  "put_back": [
+   "L4-01",
+   "L4-02",
+   "L4-03",
+   "L4-04",
+   "L4-05",
+   "L4-06",
+   "L4-07",
+   "L4-09",
+   "L4-10",
+   "L4-11",
+   "L4-12",
+   "L4-13",
+   "L4-15",
+   "L4-17",
+   "L4-19",
+   "L4-22",
+   "L4-24"
+  ],
+  "kept_words": [
+   "PROBE (shortened) for probe.py",
+   "VARIANTS (shortened) for variants",
+   "'An earlier request got no reply' for the kept shortened retry after an empty reply"
+  ],
+  "side_effects": "The two opening drafts get identical requests, and the shortened retry applies coach5's character limit to the original ten puzzles.",
+  "names_removed": [
+   "ANGLES",
+   "FAILED_CHARS",
+   "LAST",
+   "OTHER_CHARS",
+   "REVIEW",
+   "average",
+   "companion"
+  ],
+  "names_changed": [
+   "PROBE",
+   "SOLVER",
+   "VARIANTS",
+   "build_request",
+   "improve",
+   "place",
+   "standing"
+  ]
+ },
+ "line4-minus-search": {
+  "put_back": [
+   "L4-08",
+   "L4-18",
+   "L4-20",
+   "L4-21",
+   "L4-23",
+   "L4-25",
+   "L4-26",
+   "L4-27",
+   "L4-28"
+  ],
+  "kept_words": [],
+  "side_effects": "The opening angles, variant and review texts go with their features, and the shortened request after an empty reply goes as failure handling.",
+  "names_removed": [
+   "ANGLES",
+   "MAX_VARIANTS",
+   "REVIEW",
+   "VARIANTS",
+   "check_solver",
+   "evaluate",
+   "place"
+  ],
+  "names_changed": [
+   "build_request",
+   "improve",
+   "standing"
+  ]
+ },
+ "line4-minus-tools": {
+  "put_back": [
+   "L4-14",
+   "L4-16"
+  ],
+  "kept_words": [],
+  "side_effects": "A perfect draft now gets a single review.",
+  "names_removed": [
+   "PROBE",
+   "RUNNER",
+   "run_notes",
+   "run_probe"
+  ],
+  "names_changed": [
+   "improve",
+   "standing"
+  ]
+ },
+ "line5-minus-prompt": {
+  "put_back": [
+   "L5-01",
+   "L5-02",
+   "L5-03",
+   "L5-04",
+   "L5-05",
+   "L5-06",
+   "L5-07",
+   "L5-08",
+   "L5-09",
+   "L5-10",
+   "L5-12",
+   "L5-14",
+   "L5-16",
+   "L5-18",
+   "L5-21",
+   "L5-23"
+  ],
+  "kept_words": [
+   "VARIANT (shortened) for variant.py",
+   "TUNE (shortened) for tune.py",
+   "PROBE (shortened) for probe.py"
+  ],
+  "side_effects": "The two opening drafts get identical requests; script and diagnosis output keep coach5's limits.",
+  "names_removed": [
+   "ANGLES",
+   "CAUSES",
+   "FAILED_CHARS",
+   "LAST",
+   "OTHER_CHARS",
+   "PUZZLE_CHARS",
+   "REVIEW",
+   "SHOWN_CHARS",
+   "STUCK",
+   "choose_shown",
+   "dump",
+   "is_stuck",
+   "mean"
+  ],
+  "names_changed": [
+   "FAILED",
+   "PROBE",
+   "SOLVER",
+   "TUNE",
+   "VARIANT",
+   "assess",
+   "build_request",
+   "describe",
+   "refine",
+   "show_puzzle"
+  ]
+ },
+ "line5-minus-search": {
+  "put_back": [
+   "L5-17",
+   "L5-19",
+   "L5-20",
+   "L5-22",
+   "L5-24",
+   "L5-25",
+   "L5-26",
+   "L5-27",
+   "L5-28"
+  ],
+  "kept_words": [],
+  "side_effects": "tune.py is dropped because it only fed the removed variant slot, and the local time reserved for it is released.",
+  "names_removed": [
+   "ANGLES",
+   "CLOSE",
+   "CONTENDERS",
+   "REVIEW",
+   "TUNE",
+   "TUNE_CHARS",
+   "VARIANT",
+   "assess",
+   "confirm",
+   "rank",
+   "refine"
+  ],
+  "names_changed": [
+   "LAST",
+   "PROBE",
+   "best_of",
+   "describe",
+   "diagnose",
+   "improve",
+   "run_script"
+  ]
+ },
+ "line5-minus-tools": {
+  "put_back": [
+   "L5-11",
+   "L5-13",
+   "L5-15"
+  ],
+  "kept_words": [],
+  "side_effects": "The variant slot is filled only by model-written variants; the rest of the search is unchanged.",
+  "names_removed": [
+   "DIAGNOSED",
+   "LOCAL_SECONDS",
+   "PROBE",
+   "PROBE_CHARS",
+   "RUNNER",
+   "SCRIPT_LAUNCHER",
+   "SCRIPT_SECONDS",
+   "TUNE",
+   "TUNE_CHARS",
+   "diagnose",
+   "pack_results",
+   "run_script",
+   "stop_group"
+  ],
+  "names_changed": [
+   "assess",
+   "describe",
+   "refine"
+  ]
+ },
+ "line6-minus-prompt": {
+  "put_back": [
+   "L6-01",
+   "L6-02",
+   "L6-03",
+   "L6-04",
+   "L6-05",
+   "L6-06",
+   "L6-07",
+   "L6-08",
+   "L6-09",
+   "L6-10",
+   "L6-12",
+   "L6-14",
+   "L6-16",
+   "L6-19",
+   "L6-21"
+  ],
+  "kept_words": [
+   "rival settings paragraph in SOLVER (shortened) for options variants",
+   "EXPLORE (shortened) for explore.py and tuning",
+   "tuning part of LAST for last-session tuning"
+  ],
+  "side_effects": "Local rerun output is listed plainly, with coach5's limits on length and number of items.",
+  "names_removed": [
+   "FAILED_CHARS",
+   "REVIEW",
+   "RIVAL_CHARS",
+   "SHOWN_CHARS",
+   "STUCK",
+   "mean",
+   "no_progress"
+  ],
+  "names_changed": [
+   "EXPLORE",
+   "FAILED",
+   "LAST",
+   "SOLVER",
+   "build_request",
+   "closing",
+   "describe",
+   "experiment",
+   "improve",
+   "measure",
+   "show_puzzle",
+   "take",
+   "try_variants"
+  ]
+ },
+ "line6-minus-search": {
+  "put_back": [
+   "L6-17",
+   "L6-18",
+   "L6-20",
+   "L6-22",
+   "L6-23",
+   "L6-24",
+   "L6-25"
+  ],
+  "kept_words": [],
+  "side_effects": "Tuned options from explore.py are no longer tried or adopted, and the rival-settings, tuning and review texts go.",
+  "names_removed": [
+   "REVIEW",
+   "VARIANTS",
+   "parse_fenced",
+   "pick",
+   "take",
+   "try_rival",
+   "try_variants"
+  ],
+  "names_changed": [
+   "EXPLORE",
+   "LAST",
+   "SOLVER",
+   "closing",
+   "describe",
+   "experiment",
+   "improve",
+   "measure",
+   "run_explore"
+  ]
+ },
+ "line6-minus-tools": {
+  "put_back": [
+   "L6-11",
+   "L6-13",
+   "L6-15"
+  ],
+  "kept_words": [
+   "notes request from EXPLORE for the kept notes feature"
+  ],
+  "side_effects": "The request for notes, which sat inside the experiment instructions, is kept on its own.",
+  "names_removed": [
+   "EXPLORE",
+   "EXPLORE_SECONDS",
+   "LIMITS",
+   "LOCAL_SECONDS",
+   "RUN_EXPLORE",
+   "RUN_PUZZLE",
+   "TIMING_MB",
+   "TIMING_SECONDS",
+   "experiment",
+   "run_explore",
+   "run_puzzles",
+   "scored_answers"
+  ],
+  "names_changed": [
+   "LAST",
+   "closing",
+   "describe",
+   "improve",
+   "take",
+   "try_rival"
+  ]
+ },
+ "line7-minus-prompt": {
+  "put_back": [
+   "L7-01",
+   "L7-02",
+   "L7-03",
+   "L7-04",
+   "L7-05",
+   "L7-06",
+   "L7-07",
+   "L7-08",
+   "L7-09",
+   "L7-11",
+   "L7-13",
+   "L7-16",
+   "L7-18"
+  ],
+  "kept_words": [
+   "probe paragraph in SOLVER (shortened) for probe.py",
+   "variant sentence in closing for variants",
+   "'reply with a short note and no files' for the review stop rule"
+  ],
+  "side_effects": "Earlier probe outputs from the round history are still shown with coach5's per-output limits and without the probe source.",
+  "names_removed": [
+   "FAILED_CHARS",
+   "HISTORY_CHARS",
+   "LEVELS",
+   "PRINTED",
+   "SHOWN_CHARS",
+   "carry_over",
+   "compare",
+   "hold_back",
+   "overview",
+   "recall",
+   "remember"
+  ],
+  "names_changed": [
+   "SOLVER",
+   "build",
+   "build_request",
+   "closing",
+   "describe",
+   "probe_report"
+  ]
+ },
+ "line7-minus-search": {
+  "put_back": [
+   "L7-14",
+   "L7-15",
+   "L7-17",
+   "L7-19",
+   "L7-20",
+   "L7-21",
+   "L7-22"
+  ],
+  "kept_words": [],
+  "side_effects": "Variant and review texts go, and the last-round message now says a draft must score better.",
+  "names_removed": [
+   "USUAL_VARIANTS",
+   "VARIANTS",
+   "attempt",
+   "build",
+   "compare",
+   "rescue",
+   "spare_variants",
+   "take_variants"
+  ],
+  "names_changed": [
+   "closing",
+   "improve"
+  ]
+ },
+ "line7-minus-tools": {
+  "put_back": [
+   "L7-10",
+   "L7-12"
+  ],
+  "kept_words": [],
+  "side_effects": "The round history no longer carries probe output; the search itself is unchanged apart from probe-only handling.",
+  "names_removed": [
+   "LIMIT",
+   "LOCAL_SECONDS",
+   "PRINTED",
+   "PROBE",
+   "PROBE_CHARS",
+   "PROBE_SECONDS",
+   "PROBING",
+   "TIMED",
+   "WORK_SECONDS",
+   "local_report",
+   "probe_report",
+   "work"
+  ],
+  "names_changed": [
+   "SOLVER",
+   "build",
+   "closing",
+   "improve",
+   "remember"
+  ]
+ },
+ "line8-minus-prompt": {
+  "put_back": [
+   "L8-01",
+   "L8-02",
+   "L8-03",
+   "L8-04",
+   "L8-05",
+   "L8-06",
+   "L8-07",
+   "L8-08",
+   "L8-09",
+   "L8-10",
+   "L8-11",
+   "L8-12",
+   "L8-14",
+   "L8-17",
+   "L8-19",
+   "L8-22",
+   "L8-24",
+   "L8-27",
+   "L8-30"
+  ],
+  "kept_words": [
+   "VARIANTS, HOW_TRIED and HOW_SCREENED (shortened) for variants and screening",
+   "PROBE (shortened) for probe.py",
+   "TUNE (shortened) for tuned.py"
+  ],
+  "side_effects": "The two opening drafts get identical requests and the scores of individual variants are no longer reported.",
+  "names_removed": [
+   "EXAMPLE_CHARS",
+   "FAILURE_CHARS",
+   "HARDEN",
+   "LAST",
+   "SLANTS",
+   "SOURCE_CHARS",
+   "levels",
+   "show_alternatives",
+   "show_failures"
+  ],
+  "names_changed": [
+   "HOW_SCREENED",
+   "PROBE",
+   "SOLVER",
+   "TUNE",
+   "VARIANTS",
+   "build_request",
+   "evaluate",
+   "evaluate_variants",
+   "improve",
+   "standing",
+   "use_reply"
+  ]
+ },
+ "line8-minus-search": {
+  "put_back": [
+   "L8-16",
+   "L8-21",
+   "L8-23",
+   "L8-25",
+   "L8-26",
+   "L8-28",
+   "L8-29",
+   "L8-31",
+   "L8-32",
+   "L8-33",
+   "L8-34",
+   "L8-35",
+   "L8-36"
+  ],
+  "kept_words": [],
+  "side_effects": "Local screening and tuned.py are dropped because both depend on the variant search; exact_tells is kept but has nothing left to gate.",
+  "names_removed": [
+   "HARDEN",
+   "HOW_SCREENED",
+   "HOW_TRIED",
+   "SCREENED",
+   "SCREEN_LEAST",
+   "SCREEN_PUZZLES",
+   "SCREEN_SECONDS",
+   "SLANTS",
+   "SPARE_ROUNDS",
+   "TUNE",
+   "VARIANTS",
+   "choose_tested",
+   "evaluate",
+   "evaluate_variants",
+   "play_off",
+   "screen",
+   "use_reply",
+   "variants_allowed",
+   "widen"
+  ],
+  "names_changed": [
+   "improve",
+   "pick",
+   "run_probe",
+   "standing"
+  ]
+ },
+ "line8-minus-tools": {
+  "put_back": [
+   "L8-13",
+   "L8-15",
+   "L8-18",
+   "L8-20"
+  ],
+  "kept_words": [],
+  "side_effects": "Only as many variants as trials allow are requested and they run in declared order; exact_tells and its helper same are kept but have nothing left to gate.",
+  "names_removed": [
+   "HOW_SCREENED",
+   "OWN_SECONDS",
+   "PROBE",
+   "PROBE_RUNNER",
+   "PROBE_SECONDS",
+   "RUNNER",
+   "SCREENED",
+   "SCREEN_LEAST",
+   "SCREEN_PUZZLES",
+   "SCREEN_SECONDS",
+   "TUNE",
+   "measure",
+   "run_probe",
+   "run_solver",
+   "screen"
+  ],
+  "names_changed": [
+   "HARDEN",
+   "LAST",
+   "evaluate",
+   "evaluate_variants",
+   "improve",
+   "show_failures",
+   "standing",
+   "use_reply"
+  ]
+ },
+ "line9-minus-prompt": {
+  "put_back": [
+   "L9-01",
+   "L9-02",
+   "L9-03",
+   "L9-04",
+   "L9-05",
+   "L9-06",
+   "L9-07",
+   "L9-08",
+   "L9-09",
+   "L9-10",
+   "L9-12",
+   "L9-15",
+   "L9-17",
+   "L9-20",
+   "L9-24"
+  ],
+  "kept_words": [
+   "PROBE (shortened) for probe.py and probe-written files",
+   "variant_text (shortened) for variants",
+   "'send solve.py unchanged and no probe' for the review stop rule"
+  ],
+  "side_effects": "The same puzzles are still diagnosed locally, but their output is listed apart from the failures.",
+  "names_removed": [
+   "FIRST",
+   "LAST",
+   "LOW",
+   "NOTES_CHARS",
+   "REPAIR",
+   "SHOWN_CHARS",
+   "SOURCE_CHARS",
+   "STUCK",
+   "UNUSABLE",
+   "closing",
+   "difference",
+   "gains",
+   "gains_line",
+   "is_stuck",
+   "last_failure",
+   "outcome",
+   "parse_notes",
+   "scores_line",
+   "unsolved"
+  ],
+  "names_changed": [
+   "FAILED",
+   "PROBE",
+   "REVIEW",
+   "SOLVER",
+   "build_request",
+   "describe",
+   "improve",
+   "judge",
+   "show_puzzle",
+   "standing",
+   "variant_text"
+  ]
+ },
+ "line9-minus-search": {
+  "put_back": [
+   "L9-14",
+   "L9-18",
+   "L9-19",
+   "L9-21",
+   "L9-22",
+   "L9-23",
+   "L9-25",
+   "L9-26",
+   "L9-27",
+   "L9-28"
+  ],
+  "kept_words": [],
+  "side_effects": "Solver files written by probes are no longer scored, so probes are offered only before the last round; variant and review texts go.",
+  "names_removed": [
+   "REVIEW",
+   "VARIANTS",
+   "difference",
+   "extras",
+   "judge",
+   "new_attempt",
+   "score",
+   "variant_text"
+  ],
+  "names_changed": [
+   "LAST",
+   "PROBE",
+   "improve",
+   "standing"
+  ]
+ },
+ "line9-minus-tools": {
+  "put_back": [
+   "L9-11",
+   "L9-13",
+   "L9-16"
+  ],
+  "kept_words": [],
+  "side_effects": "Variants get all spare trials, and the advice on relative timing, which existed for the probe environment, is removed.",
+  "names_removed": [
+   "LOCAL_SECONDS",
+   "ONE",
+   "PROBE",
+   "PROBE_CHARS",
+   "PROBE_SECONDS",
+   "SPENT",
+   "TIMED",
+   "diagnose",
+   "history",
+   "run_local",
+   "run_one",
+   "timing"
+  ],
+  "names_changed": [
+   "FIRST",
+   "LAST",
+   "REVIEW",
+   "SOLVER",
+   "describe",
+   "improve",
+   "judge",
+   "new_attempt",
+   "standing",
+   "variant_text"
+  ]
+ },
+ "line10-minus-prompt": {
+  "put_back": [
+   "L10-01",
+   "L10-02",
+   "L10-03",
+   "L10-04",
+   "L10-05",
+   "L10-06",
+   "L10-07",
+   "L10-08",
+   "L10-09",
+   "L10-10",
+   "L10-11",
+   "L10-13",
+   "L10-15",
+   "L10-17",
+   "L10-21"
+  ],
+  "kept_words": [
+   "SWITCHING (shortened) for switches.json",
+   "PROBING (shortened) for probe.py",
+   "labels of local_summary and local_line for tool output"
+  ],
+  "side_effects": "The two opening drafts get identical requests and switch results are no longer reported.",
+  "names_removed": [
+   "ANGLES",
+   "BROKEN_CHARS",
+   "FAILED_CHARS",
+   "PRINTED_CHARS",
+   "RIVAL_CHARS",
+   "SHOWN_CHARS",
+   "better_answer",
+   "by_level",
+   "failures",
+   "notes_of",
+   "others",
+   "scoring_facts",
+   "switch_summary",
+   "unusable"
+  ],
+  "names_changed": [
+   "FAILED",
+   "PROBING",
+   "SOLVER",
+   "SWITCHING",
+   "build_request",
+   "describe",
+   "handle",
+   "search",
+   "show_puzzle",
+   "try_switches"
+  ]
+ },
+ "line10-minus-search": {
+  "put_back": [
+   "L10-16",
+   "L10-18",
+   "L10-19",
+   "L10-20",
+   "L10-22",
+   "L10-23",
+   "L10-24",
+   "L10-25",
+   "L10-26"
+  ],
+  "kept_words": [
+   "ANGLES[0] for the kept first-version guidance"
+  ],
+  "side_effects": "The second opening angle and the switch texts go; the first-version guidance, which the coach also used for single drafts, stays.",
+  "names_removed": [
+   "MOST_SWITCHES",
+   "SWITCHES",
+   "SWITCHING",
+   "constants",
+   "handle",
+   "keep_best",
+   "read_switches",
+   "search",
+   "solver_files",
+   "switch_summary",
+   "try_switches",
+   "use_leftovers"
+  ],
+  "names_changed": [
+   "describe",
+   "improve",
+   "others",
+   "scored_answers"
+  ]
+ },
+ "line10-minus-tools": {
+  "put_back": [
+   "L10-12",
+   "L10-14"
+  ],
+  "kept_words": [],
+  "side_effects": "The solver advice about printing diagnostics and about repeated calls from a test script goes with the tools it served.",
+  "names_removed": [
+   "LOCAL_SECONDS",
+   "LOCAL_TOTAL",
+   "PRINTED_CHARS",
+   "PROBE",
+   "PROBE_CHARS",
+   "PROBE_SECONDS",
+   "PROBING",
+   "RUNNER",
+   "RUN_ONE",
+   "local_line",
+   "local_summary",
+   "run_local",
+   "run_probe",
+   "timed"
+  ],
+  "names_changed": [
+   "SOLVER",
+   "describe",
+   "failures",
+   "handle",
+   "improve",
+   "others",
+   "search"
+  ]
+ }
+}

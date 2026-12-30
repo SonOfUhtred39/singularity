@@ -1,0 +1,341 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -3,7 +3,8 @@
+ improve() builds a solver for a world: two independent drafts, then refinements of the best one. Every refinement
+ sees scores, failures with processor time and tracebacks, the notes and rival drafts of earlier sessions, and the
+ output of experiments (explore.py) that earlier sessions asked for. An experiment may also write tuned.py, a module
+-of settled switches, fitted constants or tables; it joins the solver if that raises the score.
++of settled switches, fitted constants or tables; it joins the solver if that raises the score. At the end a rival
++draft is packed in as a backup that answers when the best one crashes, if the score does not suffer.
+ rewrite() writes the next improver: draft, smoke test with a fake api, review. Only a version that runs is returned.
+ """
+ 
+@@ -16,9 +17,10 @@
+ import tempfile
+ import time
+ 
+-SHOWN_CHARS = 60000  # room for practice puzzles in the request
+-FAILED = 8  # failed puzzles printed with the best draft
++SHOWN_CHARS = 80000  # room for practice puzzles in the request
++FAILED = 8  # failed puzzles printed in full with the best draft
+ FAILED_CHARS = 30000
++BRIEF_CHARS = 8000  # room for the other failures, in short
+ RIVAL_CHARS = 40000  # room for the source of a rival draft
+ BROKEN_CHARS = 40000  # room for a reply that could not be used
+ EXPLORE_SECONDS = 90
+@@ -26,6 +28,7 @@
+ TUNED = "tuned.py"  # what an experiment may write for the solver
+ TUNED_BYTES = 60000
+ TUNED_SHOWN = 8000  # characters of it printed in a request
++BACKUP = "backup_solver.py"  # the rival draft packed into the final solver
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -61,8 +64,10 @@
+ 
+ EXPLORE_BASICS = f"""
+ You cannot run anything yourself, but you may add a file explore.py. It is not part of the solver. It is run
+-once, for at most {EXPLORE_SECONDS} seconds on 2 cores, next to your solver files (so `from solve import solve` works)
+-and to practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}.
++once, for at most {EXPLORE_SECONDS} seconds on 2 cores, next to your solver files (so `from solve import solve` works),
++to practice.json, the list of all practice puzzles as {{"id", "puzzle", "answer"}}, and to tries.json, a list of
++{{"draft", "id", "submitted", "score"}} with what your draft and earlier ones answered and the true score of that. Where
++the way answers are scored is unclear, tries.json lets you test a scoring rule before you optimise for it.
+ 
+ explore.py may improve your solver by itself: if it writes a file {TUNED} (a Python module, at most
+ {TUNED_BYTES // 1000} KB) into the current directory, your solver is tried again with that file added, and the file
+@@ -135,8 +140,8 @@
+ def improve(files, world, practice, api):
+     if not practice:
+         return files
+-    # two try-outs per call: the draft, and the draft with what its experiment tuned
+-    size = min(len(practice), max(1, api.trials_left // max(1, 2 * api.calls_left)))
++    # two try-outs per call, the draft and the draft with what its experiment tuned, and one for the final solver
++    size = min(len(practice), max(1, api.trials_left // max(1, 2 * api.calls_left + 1)))
+     tested = practice[:size]
+     request, shown = build_request(files, world, practice)
+     drafts, clock = [], [0.0]
+@@ -172,7 +177,12 @@
+         except Exception:  # a failed call must not lose the drafts
+             replies = []
+     best = pick(drafts)
+-    return best["files"] if best else files
++    if not best:
++        return files
++    try:
++        return with_backup(best, drafts, tested, practice, api)
++    except Exception:  # the best draft alone will do
++        return best["files"]
+ 
+ 
+ def take(reply, files, drafts, tested, practice, api, clock):
+@@ -183,7 +193,7 @@
+     # drafts of the first round start from the original files, later ones from the best
+     start = base["files"] if base and base.get("described") else files
+     if explore and not changed and base and base.get("described"):  # an experiment alone still tells something
+-        experiment(base, explore, tested, practice, api, clock)
++        experiment(base, explore, drafts, tested, practice, api, clock)
+         return "it held an experiment but no solver"
+     draft = {**start, **changed}
+     problem = check(changed) or check(draft)
+@@ -195,7 +205,7 @@
+              "notes": clip(reply.split("=== FILE:")[0].strip(), 4000), "explored": ""}
+     drafts.append(entry)
+     if explore:
+-        experiment(entry, explore, tested, practice, api, clock)
++        experiment(entry, explore, drafts, tested, practice, api, clock)
+     return None
+ 
+ 
+@@ -207,11 +217,13 @@
+             "error": report.get("error"), "log": report.get("log")}
+ 
+ 
+-def experiment(entry, explore, tested, practice, api, clock):
++def experiment(entry, explore, drafts, tested, practice, api, clock):
+     """Run the experiment of a draft. What it tuned joins the draft if that raises the score."""
+     if api.calls_left <= 0 and "tuned" not in explore:
+         return  # nobody would read it
+-    printed, tuned = run_explore(entry["files"], explore, practice, clock)
++    tries = [{"draft": d["number"], "id": i, "submitted": r.get("submitted"), "score": d["scores"].get(i, 0.0)}
++             for d in drafts for i, r in d["results"].items()]
++    printed, tuned = run_explore(entry["files"], explore, practice, tries, clock)
+     entry["explored"] = clip((entry["explored"] + "\n" + printed).strip(), 16000)
+     if not tuned or tuned == entry["files"].get(TUNED):
+         return
+@@ -239,6 +251,120 @@
+     return max(drafts, key=lambda d: (round(d["score"], 6), d["number"]), default=None)
+ 
+ 
++# ---------------------------------------------------------------- a backup for the final solver
++
++# appended to solve.py, so that the original stays as it is
++GUARD = '''
++
++# ---- safety net: when the solver above crashes or runs out of time, a second solver answers
++_guarded_solve = solve
++_guard_busy = False
++
++
++def _guard_alarm(signum, frame):
++    raise TimeoutError("out of processor time")
++
++
++def solve(puzzle, *args, **kwargs):
++    global _guard_busy
++    if _guard_busy:  # the solver calls itself
++        return _guarded_solve(puzzle, *args, **kwargs)
++    _guard_busy = True
++    untouched, stop = puzzle, None
++    try:
++        try:
++            import copy
++            untouched = copy.deepcopy(puzzle)  # the solver may change its puzzle before it fails
++        except Exception:
++            pass
++        try:
++            import signal
++            import time
++            signal.signal(signal.SIGPROF, _guard_alarm)
++            signal.setitimer(signal.ITIMER_PROF, max(0.05, 1.8 - time.process_time()))
++            stop = lambda: signal.setitimer(signal.ITIMER_PROF, 0)
++        except Exception:
++            pass
++        try:
++            answer = _guarded_solve(puzzle, *args, **kwargs)
++        finally:
++            if stop:
++                stop()
++        if answer is not None or NONE_IS_AN_ANSWER:
++            return answer
++    except (Exception, SystemExit):
++        pass
++    finally:
++        _guard_busy = False
++    try:
++        import backup_solver
++        return backup_solver.solve(untouched)
++    except (Exception, SystemExit):
++        return None
++'''
++
++BACKUP_CODE = '''"""A second solver, kept as text because its modules have the same names as those of the first."""
++import importlib
++import importlib.abc
++import importlib.util
++import sys
++
++FILES = FILES_HERE
++HIDDEN = HIDDEN_HERE  # modules of the first solver
++
++
++class Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
++    def find_spec(self, name, path=None, target=None):
++        if name in FILES:
++            return importlib.util.spec_from_loader(name, self)
++        if name in HIDDEN:
++            raise ModuleNotFoundError("No module named " + repr(name), name=name)
++        return None
++
++    def create_module(self, spec):
++        return None
++
++    def exec_module(self, module):
++        name = module.__name__
++        exec(compile(FILES[name], name + ".py", "exec"), module.__dict__)
++
++
++def solve(puzzle):
++    names = set(FILES) | set(HIDDEN)
++    saved = {name: sys.modules.pop(name) for name in names if name in sys.modules}
++    finder = Finder()
++    sys.meta_path.insert(0, finder)
++    try:
++        return importlib.import_module("solve").solve(puzzle)
++    finally:
++        sys.meta_path.remove(finder)
++        for name in names:
++            sys.modules.pop(name, None)
++        sys.modules.update(saved)
++'''
++
++
++def with_backup(best, drafts, tested, practice, api):
++    """The files of the best draft, with a rival as its backup if that does no harm on the practice puzzles."""
++    lost = [i for i, s in best["scores"].items() if s <= 0]
++    rivals = [d for d in drafts if d is not best and d["score"] > 0 and d["files"] != best["files"]]
++    if not rivals or api.trials_left < len(tested) or BACKUP in best["files"]:
++        return best["files"]
++    rival = max(rivals, key=lambda d: (sum(d["scores"][i] for i in lost), d["score"]))
++    sources = {name[:-3]: text for name, text in rival["files"].items()}
++    hidden = sorted(name[:-3] for name in best["files"])
++    none_fits = any(p["answer"] is None for p in practice)
++    packed = BACKUP_CODE.replace("HIDDEN_HERE", repr(hidden)).replace("FILES_HERE", repr(sources))
++    final = {**best["files"], BACKUP: packed,
++             "solve.py": best["files"]["solve.py"] + GUARD.replace("NONE_IS_AN_ANSWER", repr(none_fits))}
++    if check(final):
++        return best["files"]
++    found = measure(final, tested, api)
++    return final if found["score"] >= best["score"] - 1e-6 else best["files"]
++
++
++# ---------------------------------------------------------------- writing the requests
++
+ def build_request(files, world, practice):
+     limit = max(1, len(practice) - len(practice) // 4)  # the rest shows whether a draft generalises
+     blocks, room = [], SHOWN_CHARS
+@@ -267,7 +393,9 @@
+     scores = best["scores"]
+     parts = [f"\n\nTHE BEST DRAFT SO FAR (draft {best['number']}) scored {best['score']:.3f} out of 1 on "
+              f"{len(tested)} practice puzzles. Write a better version of it. Find the cause behind the failures rather "
+-             "than patching single cases, and start over if its approach is wrong. The draft:",
++             "than patching single cases, and start over if its approach is wrong. Tell apart failures from a wrong "
++             "or missing rule, from a weak search, and from lack of time, and work first on the cause that costs the "
++             "most points. Do not break what it already solves. The draft:",
+              show_draft(best["files"])]
+     if best["notes"]:
+         parts.append("Notes of its author, which may be mistaken:\n" + best["notes"])
+@@ -290,15 +418,26 @@
+             count[n % 5] += 1
+     if failed:
+         parts.append("\nSOME PUZZLES IT DID NOT FULLY SOLVE")
+-    room = FAILED_CHARS
+-    for _, _, _, p in sorted(failed, key=lambda f: f[:3])[:FAILED]:  # every level, the easiest first
+-        said = (best["results"].get(p["id"]) or {}).get("submitted")
+-        block = (f"{show_puzzle(p)}\nthe draft said: {clip(json.dumps(said, default=str), 6000)}\n"
++    failed = [f[3] for f in sorted(failed, key=lambda f: f[:3])]  # every level, the easiest first
++    room, printed = FAILED_CHARS, 0
++    for p in failed[:FAILED]:
++        block = (f"{show_puzzle(p)}\nthe draft said: {clip(said(best, p), 6000)}\n"
+                  f"score: {scores[p['id']]:.2f}\n{diagnose(best['files'], p['puzzle'], clock)}")
+         if len(block) > room and room < FAILED_CHARS:
+             break
+         parts.append(block)
++        printed += 1
+         room -= len(block)
++    brief, room = [], BRIEF_CHARS
++    for p in failed[printed:]:
++        line = (f"{p['id']}: score {scores[p['id']]:.2f}, said {clip(said(best, p), 400)}, "
++                f"answer {clip(json.dumps(p['answer']), 400)}")
++        if len(line) > room:
++            break
++        brief.append(line)
++        room -= len(line)
++    if brief:
++        parts.append("\nOTHER PUZZLES IT DID NOT FULLY SOLVE, IN SHORT\n" + "\n".join(brief))
+ 
+     others = [d for d in drafts if d is not best]
+     room = RIVAL_CHARS
+@@ -319,6 +458,10 @@
+         if d["explored"]:
+             parts.append(f"\nWHAT THE EXPERIMENT OF DRAFT {d['number']} PRINTED\n{d['explored']}")
+     return "\n".join(parts)
++
++
++def said(draft, p):
++    return json.dumps((draft["results"].get(p["id"]) or {}).get("submitted"), default=str)
+ 
+ 
+ def describe_broken(broken):
+@@ -405,14 +548,15 @@
+             return f.read() + ending
+ 
+ 
+-def run_explore(draft, explore, practice, clock):
++def run_explore(draft, explore, practice, tries, clock):
+     """Returns what the experiment printed and the text of the tuned module it wrote, or None."""
+     if clock[0] > LOCAL_SECONDS:
+         return "", None
+     began = time.monotonic()
+     collect = {TUNED: None}
+     try:
+-        files = {**draft, "explore.py": explore, "practice.json": json.dumps(practice)}
++        files = {**draft, "explore.py": explore, "practice.json": json.dumps(practice),
++                 "tries.json": json.dumps(tries, default=str)}
+         code = LIMITS % (EXPLORE_SECONDS, EXPLORE_SECONDS) + RUN_EXPLORE
+         printed = clip(run_local(files, code, EXPLORE_SECONDS, collect), 12000)
+         return printed, collect[TUNED]
+@@ -469,7 +613,7 @@
+ 
+ 
+ SMOKE = """\
+-import json, sys
++import json, os, subprocess, sys
+ sys.path.insert(0, ".")
+ import improve
+ with open("replies.json") as f:
+@@ -502,6 +646,14 @@
+                            Api(solver_replies[shift:] + solver_replies[:shift], 4, 400))
+     assert isinstance(made, dict) and isinstance(made.get("solve.py"), str), "improve() returned no solver"
+     assert "puzzle['n']" in made["solve.py"], "improve() did not return the solver from the replies"
++    folder = "made%d" % shift
++    os.makedirs(folder)
++    for name, text in made.items():
++        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
++            f.write(text)
++    ran = subprocess.run([sys.executable, "-c", "from solve import solve; print(solve({'n': 7}))"], cwd=folder,
++                         capture_output=True, text=True, timeout=30)
++    assert ran.stdout.strip() == "7", "the solver improve() returned does not work: " + ran.stdout + ran.stderr
+ with open("improve.py") as f:
+     own = {"improve.py": f.read()}
+ record = {"drafts": [], "score_on_new_puzzles": 0.5, "error": None, "budget": {"calls": 4, "trials": 400}}
+@@ -516,6 +668,8 @@
+     solver = "Notes.\n" + show({"solve.py": "def solve(puzzle):\n    return puzzle['n']\n",
+                                 "explore.py": "print('explored')\n"
+                                               "with open('tuned.py', 'w') as f:\n    f.write('SWITCH = 1\\n')\n"})
++    # a different solver, so that there are rivals to compare and combine
++    second = "Notes.\n" + show({"solve.py": "def solve(puzzle):\n    value = puzzle['n']\n    return value\n"})
+     # this tiny improver starts no smoke test of its own, so the nesting ends here
+     tiny = show({"improve.py": "import re\n\n\ndef improve(files, world, practice, api):\n"
+                                "    while api.calls_left > 0:\n"
+@@ -524,8 +678,9 @@
+                                "            return {'solve.py': \"def solve(puzzle):\\n    return puzzle['n']\\n\"}\n"
+                                "    return files\n\n\n"
+                                "def rewrite(files, record, api):\n    return files\n"})
++    replies = [[solver, second, "no files here", None], tiny]
+     try:
+-        printed = run_local({**draft, "replies.json": json.dumps([[solver, "no files here", None], tiny])}, SMOKE, 150)
++        printed = run_local({**draft, "replies.json": json.dumps(replies)}, SMOKE, 150)
+     except Exception as exc:
+         return f"it could not be run: {exc!r}"
+     return None if "SMOKE TEST PASSED" in printed else clip(printed, 5000)

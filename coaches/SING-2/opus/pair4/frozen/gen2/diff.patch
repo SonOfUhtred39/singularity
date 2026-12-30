@@ -1,0 +1,273 @@
+--- gen1/improve.py
++++ gen2/improve.py
+@@ -1,18 +1,21 @@
+ """The improver.
+ 
+ improve() builds a solver for a world: two independent drafts written side by side, then rounds that repair the
+-best one, guided by scores, wrong answers, crashes and the output of analysis scripts the model asked for.
++best one, guided by scores, wrong answers, crashes, running times and the output of analysis scripts the model
++asked for. A draft that solves all practice puzzles gets one review for new puzzles.
+ rewrite() writes the next improver: a draft, a dry run of it in a made-up world, and a review.
+ """
+ 
+ import json
+ import re
+ 
++from improve_timing import time_notes
+ from improve_tools import crash_notes, dry_run, run_probe
+ 
+ SHOWN_CHARS = 60_000  # practice puzzles printed in a request
+ FAILED_CHARS = 30_000  # wrong answers printed with the best draft
+ OTHER_CHARS = 40_000  # largest second draft printed next to the best one
++SOLVED = 0.9999  # a score from here on counts as fully solved
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -32,6 +35,8 @@
+ - No language model is available to it. Python 3.13, standard library only, no network, no files, no other
+   processes.
+ - File names: letters, digits and underscores ending in .py, at most 10 files, 100 KB in all.
++- You have no tools in this session and cannot run anything. Reason it through, then send the finished solver
++  files in this one reply.
+ 
+ How to do well:
+ - Only new puzzles count. Never store practice answers or special-case practice puzzles; find the rule that
+@@ -43,6 +48,8 @@
+   return it at about 1.5 seconds.
+ - Always return a plausible, well-formed answer. If the main method raises, print the traceback (it is
+   reported back) and return the fallback.
++- Begin solve.py with a short docstring: the rules as you settled them, which of them the practice answers
++  confirm, and which are still in doubt. The next version is written by someone who sees only the files.
+ """
+ 
+ ANGLES = [
+@@ -53,11 +60,19 @@
+ ]
+ 
+ PROBE = """
+-Optional: you may also send a file probe.py. It is not part of the solver. It is run once, for at most 60
+-seconds, in a folder with your solver files and practice.json, the full list of {"id", "puzzle", "answer"}. What
+-it prints (keep it under 6000 characters) is shown to whoever writes the next version. Use it to test
+-hypotheses about rules you are unsure of, over all practice puzzles, and label its output clearly.
++Optional: besides the solver files, you may also send a file probe.py. It is not part of the solver and does not
++replace it. It is run once, for at most 60 seconds, in a folder with your solver files and practice.json, the full
++list of {"id", "puzzle", "answer"}. What it prints (keep it under 6000 characters) is shown to whoever writes the
++next version. Use it to test hypotheses about rules you are unsure of, over all practice puzzles, and label its
++output clearly.
+ """
++
++REPAIR = ("Write a better version of it. Find the cause behind each group of failures and fix that cause; if "
++          "the approach itself is wrong or too slow, replace it. Do not break what works. The draft:")
++
++REVIEW = ("It solves all of them, so review it for new puzzles: rules it guessed or left out, features that could "
++          "be combined or larger than seen here, running time, special cases fitted to the practice puzzles, "
++          "missing fallbacks. Fix only real weaknesses and keep the rest as it is. The draft:")
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -100,33 +115,36 @@
+         tested = practice[:max(1, min(len(practice), api.trials_left // rounds))]
+         # The first drafts do not see the last quarter, which shows whether they generalise.
+         seen = practice[:max(5, len(practice) * 3 // 4)]
+-        other, notes, first = None, [], True
+-        while api.calls_left > 0 and api.trials_left >= len(tested) and best["score"] < 0.9999:
++        # Findings of analysis scripts stay in all later requests, notes on unusable replies only in the next one.
++        other, findings, notes, first, reviewing = None, [], [], True, False
++        while api.calls_left > 0 and api.trials_left >= len(tested) and not reviewing:
++            reviewing = best["score"] >= SOLVED  # one review of a perfect draft, then stop
+             count = 2 if first and api.calls_left >= 3 else 1
+             request = build_request(files, world, seen if first else practice, len(practice))
+             if best["report"]:
+                 request += standing(best, other, tested, seen)
+-            request += "".join(notes)
+-            if api.calls_left > count:
++            request += "".join(findings[-3:] + notes)
++            if api.calls_left > count and not reviewing:
+                 request += "\n" + PROBE
+             prompts = [request + (ANGLES[n] if first else "") + "\n\n" + FORM for n in range(count)]
+             replies = api.ask_many(prompts) if count > 1 else [api.ask(prompts[0])]
+             notes, first = [], False
++            base = best["files"] if best["report"] else files
+             for reply in replies or []:
+-                changed = parse_files(reply or "")
++                changed = parse_files(reply or "") or lone_block(reply or "")
+                 probe = changed.pop("probe.py", None)
+-                draft = {**best["files"], **changed} if best["report"] and count == 1 else {**files, **changed}
++                draft = {**base, **changed}
+                 if probe and api.calls_left > 0:
+-                    notes.append("\n\nAN ANALYSIS SCRIPT sent with an earlier draft:\n" + clip(probe, 8000)
+-                                 + "\nIt printed:\n" + run_probe(draft, probe, practice))
++                    findings.append("\n\nAN ANALYSIS SCRIPT sent with an earlier draft:\n" + clip(probe, 8000)
++                                    + "\nIt printed:\n" + run_probe(draft, probe, practice))
+                 problem = check(changed) or check_solver(draft)
+                 if problem:
+-                    notes.append(f"\n\nAn earlier reply was unusable: {problem}")
++                    notes.append(unusable(problem, changed, probe, reply))
+                     continue
+                 if api.trials_left < len(tested):
+                     break
+                 attempt = evaluate(draft, tested, api)
+-                if attempt["score"] > best["score"]:
++                if attempt["score"] > best["score"] or (reviewing and attempt["score"] >= best["score"]):
+                     if best["report"]:
+                         other = best
+                     best = attempt
+@@ -137,6 +155,18 @@
+     return best["files"]
+ 
+ 
++def unusable(problem, changed, probe, reply):
++    """Tell the next author why a reply could not be used, with what can be saved from it."""
++    if changed:
++        return (f"\n\nAn earlier reply was unusable: {problem}. Take over what is good in it:\n"
++                + clip(show(changed), OTHER_CHARS))
++    if probe:
++        return "\n\nAn earlier reply held only the analysis script. This time the solver files are needed."
++    if reply:
++        return f"\n\nAn earlier reply was unusable: {problem}. It read:\n{clip(reply, 4000)}"
++    return ""
++
++
+ def evaluate(draft, tested, api):
+     report = api.try_out(draft, [p["id"] for p in tested])
+     scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+@@ -163,21 +193,25 @@
+     seen_ids = {p["id"] for p in seen}
+     levels = [average([scores.get(p["id"], 0) for p in tested[n::5]]) for n in range(5)]
+     parts = [f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1 on {len(tested)} practice puzzles. "
+-             "Write a better version of it. Find the cause behind each group of failures and fix that cause; if "
+-             "the approach itself is wrong or too slow, replace it. Do not break what works. The draft:",
++             + (REVIEW if best["score"] >= SOLVED else REPAIR),
+              show(best["files"]),
+              "Average per level, easiest first: " + ", ".join(levels),
+              "Average on the puzzles its first author saw: "
+              + average([scores.get(p["id"], 0) for p in tested if p["id"] in seen_ids])
+              + "; on the others: " + average([scores.get(p["id"], 0) for p in tested if p["id"] not in seen_ids])]
++    timing = time_notes(best["files"], tested)
++    if timing:
++        parts.append(timing)
+     if report.get("error"):
+         parts.append("First error: " + clip(str(report["error"]), 3000))
+     if report.get("log"):
+         parts.append("It printed: " + clip(str(report["log"]), 3000))
+ 
+-    failed = [(n // 5, n % 5, p) for n, p in enumerate(tested) if scores.get(p["id"], 0) < 0.9999]
++    failed = [(n // 5, n % 5, p) for n, p in enumerate(tested) if scores.get(p["id"], 0) < SOLVED]
+     failed = [p for _, _, p in sorted(failed, key=lambda f: f[:2])]  # some of every level
+-    parts.append("Not fully solved: " + json.dumps({p["id"]: round(scores.get(p["id"], 0), 2) for p in failed}))
++    if failed:
++        parts.append("Not fully solved: "
++                     + json.dumps({p["id"]: round(scores.get(p["id"], 0), 2) for p in failed}))
+     silent = [p for p in failed if results.get(p["id"], {}).get("submitted") is None]
+     parts.extend(crash_notes(best["files"], silent[:6]))
+     used = 0
+@@ -210,7 +244,11 @@
+     for _ in range(3):
+         if getattr(api, "calls_left", 1) <= 0:
+             break
+-        changed = parse_files(api.ask(request + feedback) or "")
++        try:
++            changed = parse_files(api.ask(request + feedback) or "")
++        except Exception as exc:  # keep a good draft even if a later call fails
++            print(f"a call in rewrite() failed: {exc!r}")
++            break
+         reviewed = good is not None
+         if reviewed and not changed:
+             break
+@@ -221,7 +259,8 @@
+             if reviewed:
+                 break
+             feedback = ("\n\nYOUR DRAFT\n" + show(good) + "\nIt passed a dry run in a trivial world. Look it over for "
+-                        "mistakes and weak spots, and send the files that should change, complete.")
++                        "mistakes and weak spots, and send the files that should change, complete. Files of the "
++                        "draft that you leave out stay as they are in the draft.")
+         elif not reviewed:
+             feedback = f"\n\nYour last reply was unusable: {clip(problem, 4000)}"
+             if changed:
+@@ -251,13 +290,21 @@
+ 
+ 
+ def parse_files(reply):
++    """The files in a reply. A last file without its end line is taken up to the end of the reply."""
+     reply = reply.replace("\r\n", "\n")
+-    found = dict(re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)^" + END, reply, flags=re.S | re.M))
++    found = dict(re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)(?:^" + END + r"|\Z)", reply, flags=re.S | re.M))
+     for name, text in found.items():
+         fenced = re.fullmatch(r"\s*```\w*\n(.*?)^```\s*", text, flags=re.S | re.M)
+         if fenced:
+             found[name] = fenced.group(1)
+     return found
++
++
++def lone_block(reply):
++    """A solver sent as an ordinary code block instead of in the required form."""
++    blocks = re.findall(r"^```\w*[ \t]*\n(.*?)^```", reply.replace("\r\n", "\n"), flags=re.S | re.M)
++    blocks = [b for b in blocks if re.search(r"^def solve\(", b, flags=re.M)]
++    return {"solve.py": blocks[-1]} if blocks else {}
+ 
+ 
+ def check(changed):
+@@ -295,3 +342,4 @@
+         if not re.search(rf"^def {function}\(", files.get("improve.py", ""), flags=re.M):
+             return f"improve.py does not define {function}()"
+     return check_size(files)
++
+--- gen1/improve_timing.py
++++ gen2/improve_timing.py
+@@ -0,0 +1,56 @@
++"""Measures how much processor time a solver takes on practice puzzles, which try-outs do not report.
++
++Like improve_tools, it never raises: without a measurement the improver goes on without the information.
++"""
++
++import json
++
++from improve_tools import run_script
++
++# Runs each puzzle in a process of its own, two at a time, and starts no more after 40 seconds.
++# Each gets at most 400 MB, so that two hungry solvers together cannot exhaust the improver's 1 GB.
++TIMER = '''\
++import json, os, resource, time
++
++puzzles = json.load(open("puzzles.json"))
++total, start, running, times = len(puzzles), time.monotonic(), {}, {}
++while puzzles or running:
++    if puzzles and len(running) < 2 and time.monotonic() - start < 40:
++        p = puzzles.pop(0)
++        pid = os.fork()
++        if pid == 0:
++            try:
++                resource.setrlimit(resource.RLIMIT_CPU, (4, 4))
++                resource.setrlimit(resource.RLIMIT_AS, (400 * 1024 * 1024, 400 * 1024 * 1024))
++                null = os.open(os.devnull, os.O_WRONLY)
++                os.dup2(null, 1)
++                os.dup2(null, 2)
++                from solve import solve
++                solve(p["puzzle"])
++            finally:
++                os._exit(0)
++        running[pid] = p["id"]
++        continue
++    if not running:
++        break
++    pid, _, usage = os.wait4(-1, 0)
++    if pid in running:
++        times[running.pop(pid)] = usage.ru_utime + usage.ru_stime
++slowest = sorted(times.items(), key=lambda t: -t[1])[:8]
++print("TIMES Processor time, measured on", len(times), "of", total, "practice puzzles (limit 2 s, stopped at 4 s):",
++      sum(t > 1.8 for t in times.values()), "took over 1.8 s. Slowest:",
++      ", ".join("%s %.2f s" % t for t in slowest))
++'''
++
++
++def time_notes(files, puzzles):
++    """One line about the solver's running time, or an empty string."""
++    try:
++        data = {"puzzles.json": json.dumps([{"id": p["id"], "puzzle": p["puzzle"]} for p in puzzles])}
++        code, output = run_script(files, TIMER, data, 55)
++        if code == 0 and "TIMES " in output:
++            return output.split("TIMES ", 1)[1].strip()
++    except Exception:
++        pass
++    return ""
++

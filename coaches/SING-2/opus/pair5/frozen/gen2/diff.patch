@@ -1,0 +1,376 @@
+--- gen1/improve.py
++++ gen2/improve.py
+@@ -1,7 +1,8 @@
+ """An improver of programs.
+ 
+-improve(): two independent drafts, then refinements of the best one. Every refinement sees the failures with
+-tracebacks and timings, the draft that complements the best one, and the output of the model's own probe script.
++improve(): two independent drafts, then refinements of the best one. Model calls are scarce and trials are not, so
++every reply may carry variants of solve.py that are scored as drafts of their own. Every refinement sees the failures
++with tracebacks and timings, the draft that complements the best one, and the output of the model's own probe script.
+ rewrite(): draft the next improver, run it in a toy world, look it over with the outcome, return what works.
+ """
+ 
+@@ -18,11 +19,13 @@
+ SHOWN_CHARS = 70000  # room for practice puzzles in the request
+ PUZZLE_CHARS = 8000  # room for one puzzle
+ FAILED = 14  # failed puzzles described with the best draft
++FRESH = 5  # of these, how many are reserved for puzzles that are not printed elsewhere in the request
+ FAILED_CHARS = 40000
+ OTHER_CHARS = 40000  # largest second draft that is printed too
+-DIAGNOSED = 16  # puzzles run locally per draft for tracebacks and timings
+-LOCAL_SECONDS = 330.0  # total for local runs in improve()
+-PROBE_SECONDS = 40
++DIAGNOSED = 30  # puzzles run locally for tracebacks and timings, only for a draft that is described
++MAX_VARIANTS = 2  # variants of solve.py tried per reply
++LOCAL_SECONDS = 400.0  # total for local runs in improve()
++PROBE_SECONDS = 60
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -52,17 +55,33 @@
+ - Never store practice answers or special-case practice puzzles: only new puzzles count.
+ - Return exactly the type and format of the example answers. Wrap risky parts so that an exception still
+   leads to a sensible best guess rather than no answer.
++- Start solve.py with a short docstring for whoever improves it next, who sees nothing else of your reasoning:
++  the rules as you understand them, which of them the examples confirm, and which are still guesses.
++
++Variants: where you cannot decide between two readings of a rule or two methods, you may add up to
++{MAX_VARIANTS} files named variant_a.py and variant_b.py, the more promising one first. Each is a complete replacement
++for solve.py, defining solve(puzzle). They are scored on the practice puzzles as far as the trials last, and the best
++version is kept. Put shared code in a helper file that solve.py and the variants import (a variant cannot import
++solve.py, which it replaces). Add a variant only for a real doubt that matters for the score.
+ 
+ {FORM}
+ """
+ 
+ PROBE = """
+ You have no tools, but you may add one extra file, probe.py. It is not part of the solver. It is run once, for
+-at most 40 seconds in all, in a folder with your solver files and practice.json (a list of ALL practice puzzles as
+-{"id", "puzzle", "answer"}), and what it prints, up to 5000 characters, is shown in the next request for a better
+-version. Use it to test what you are unsure of: competing readings of a rule, statistics, where
+-the solver's model disagrees with the known answers. Keep it short and label its output so that a reader who has not
+-seen the script understands it. Print the most important results first, and mind the time if it calls a slow solver.
++at most 60 seconds in all, in a folder with your solver files and practice.json, a list of ALL practice puzzles as
++{"id", "puzzle", "answer"}. Where your solve.py was scored, an entry also has "submitted" (what it returned) and
++"score", so there is no need to run the solver again for these. What the script prints, up to 5000 characters, is
++shown in the next request for a better version. Use it to test what you are unsure of: competing readings of a rule,
++statistics, where the solver's model disagrees with the known answers. Keep it short and label its output so that a
++reader who has not seen the script understands it. Print the most important results first, and mind the time if it
++calls a slow solver.
++"""
++
++LAST = """
++This is the last request. Your version and its variants will be scored on the practice puzzles, and an earlier draft
++is kept if it scores higher. So a real improvement is worth attempting; just make sure that the code runs without
++errors and within the time limit. If you have both a careful fix and a bolder change, send one of them as a variant.
+ """
+ 
+ ANGLES = [
+@@ -96,8 +115,9 @@
+   not counting the time spent waiting for replies and try-outs.
+ - File names: starting with "improve" and ending in .py, at most 10 files, 100 KB in all.
+ - Before this program accepts your version, it runs it in a toy world with a fake api. There every reply to
+-  improve() is a complete solve.py in the form below that never scores a full 1, and improve() must use all its
+-  calls and return that solver; every reply to rewrite() is a small improve.py. It must finish within two minutes.
++  improve() is a complete solve.py in the form below that never scores a full 1, with a variant_a.py and a
++  probe.py, and improve() must use all its calls and return that solver; every reply to rewrite() is a small
++  improve.py. It must finish within two minutes.
+ - Keep what works. Prefer a few changes with a clear reason to many speculative ones, and make every
+   auxiliary step fail harmlessly.
+ 
+@@ -139,7 +159,7 @@
+ '''
+ 
+ HARNESS = r'''
+-import sys
++import glob, os, sys
+ sys.path.insert(0, sys.argv[1])
+ import improve
+ END = "=" * 3 + " END " + "=" * 3
+@@ -148,10 +168,14 @@
+         "def rewrite(files, record, api):\n    return files\n")
+ 
+ 
++def packed(name, text):
++    return "=== FILE: " + name + " ===\n" + text + END + "\n"
++
++
+ class Api:
+-    def __init__(self, calls, trials, name, text):
++    def __init__(self, calls, trials, reply):
+         self.calls_left, self.trials_left, self.tries = calls, trials, 0
+-        self.reply = "=== FILE: " + name + " ===\n" + text + END + "\n"
++        self.reply = reply
+ 
+     def ask(self, prompt):
+         assert isinstance(prompt, str)
+@@ -174,15 +198,17 @@
+ 
+ practice = [{"id": "p%d" % n, "puzzle": n, "answer": n + 1} for n in range(40)]
+ start = {"solve.py": "def solve(puzzle):\n    return None\n"}
+-api = Api(4, 400, "solve.py", GOOD)
++api = Api(4, 400, packed("solve.py", GOOD) + packed("variant_a.py", "# variant\n" + GOOD)
++          + packed("probe.py", "print('probe ran')\n"))
+ out = improve.improve(dict(start), "Add one to the number.", practice, api)
+ assert isinstance(out, dict) and "+ 1" in out["solve.py"], "improve() did not return the solver it was given"
+ assert api.calls_left == 0, "improve() left calls unused although no draft was perfect: did it stop on an error?"
+ assert api.trials_left >= 0, "improve() used more trials than it had"
+ record = {"drafts": [{"puzzles": 40, "score": 0.5, "error": None}], "score_on_new_puzzles": 0.5, "error": None,
+           "budget": {"calls": 4, "trials": 400}}
+-own = {"improve.py": open(improve.__file__, encoding="utf-8").read()}
+-out = improve.rewrite(own, record, Api(2, 0, "improve.py", STUB))
++own = {os.path.basename(path): open(path, encoding="utf-8").read()
++       for path in glob.glob(os.path.join(sys.argv[1], "improve*.py"))}
++out = improve.rewrite(own, record, Api(2, 0, packed("improve.py", STUB)))
+ assert isinstance(out, dict) and "def improve" in out["improve.py"], "rewrite() did not return an improver"
+ '''
+ 
+@@ -202,57 +228,89 @@
+     """Append every usable draft to drafts."""
+     clock = {"left": LOCAL_SECONDS}
+     rounds = max(1, api.calls_left)
+-    tested = practice[:max(1, min(len(practice), api.trials_left // rounds))]
++    tested = practice[:max(1, min(len(practice), api.trials_left // (rounds + 1)))]
+     shown = choose_shown(practice)
+     request = build_request(files, world, practice, shown)
+     notes, probes = [], []
++    seen = 0  # replies so far
+     for turn in range(rounds):
+         if api.calls_left <= 0 or api.trials_left < len(tested):
+             break
+         count = 2 if turn == 0 and api.calls_left >= 4 else 1
+         text = request
+         if drafts:
+-            text += describe(drafts, practice, shown, probes)
++            best = best_of(drafts)
++            if best["local"] is None:
++                best["local"] = diagnose(best["files"], tested, best["scores"], clock)
++            try:
++                text += describe(drafts, practice, shown, probes)
++            except Exception:
++                traceback.print_exc()
++                text += (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1. Write a better version of it.\n"
++                         + show(best["files"]) + "\n" + "\n".join(probes))
+         elif probes:
+             text += "\n\n" + "\n".join(probes)
+         if notes:
+             text += "\n\n" + "\n".join(notes)
+-        if api.calls_left > count:
+-            text += "\n" + PROBE
+-        else:
+-            text += "\n\nThis is the last version that will be written, so avoid risky changes that you cannot verify."
++        text += "\n" + (PROBE if api.calls_left > count else LAST)
+         replies = ask(api, [text + ANGLES[n] for n in range(count)])
+         base = best_of(drafts)["files"] if drafts else files
+         notes, probes = [], []
+-        for reply in replies:
++        for number, reply in enumerate(replies):
++            seen += 1
+             changed = parse_files(reply or "")
+             probe = changed.pop("probe.py", None)
+-            draft = {**base, **changed}
+-            problem = check(draft) if changed else "no files found in the required form"
+-            if problem is None and "solve" not in draft.get("solve.py", ""):
+-                problem = "solve.py does not define solve(puzzle)"
+-            if problem is None:
+-                try:
+-                    report = api.try_out(draft, [p["id"] for p in tested])
+-                    results = {r["id"]: r for r in report["results"]}
+-                except Exception as exc:
+-                    problem = f"the try-out failed: {exc!r}"
+-            if problem:
+-                notes.append(f"An earlier reply was unusable: {problem}")
+-                origin = "an unusable draft"
+-            else:
+-                scores = {p["id"]: (results.get(p["id"]) or {}).get("score") or 0.0 for p in tested}
+-                score = sum(scores.values()) / len(tested)
+-                origin = f"the draft that scored {score:.3f}"
+-                drafts.append({
+-                    "files": draft, "scores": scores, "score": score,
+-                    "results": results, "error": report.get("error"), "log": report.get("log"),
+-                    "local": diagnose(draft, tested, scores, clock)})
+-            if probe and api.calls_left > 0:
+-                output = run_probe(draft if not problem else base, probe, practice, clock)
++            variants = [(name, changed.pop(name)) for name in sorted(changed)
++                        if re.fullmatch(r"variant_\w+\.py", name)][:MAX_VARIANTS]
++            shared = {**base, **changed}
++            candidates = [(f"reply {seen}", shared)] if changed else []
++            candidates += [(f"reply {seen}, {name}", {**shared, "solve.py": source}) for name, source in variants]
++            if not candidates:
++                notes.append("An earlier reply was unusable: no files found in the required form")
++            waiting = api.calls_left + len(replies) - number - 1  # replies that still need their trials
++            reserve = waiting + (1 if waiting else 0)  # and one variant of the last reply
++            main = None
++            for n, (name, candidate) in enumerate(candidates):
++                if n and api.trials_left < len(tested) * (reserve + 1):
++                    break
++                draft, problem = evaluate(candidate, tested, api)
++                if problem:
++                    notes.append(f"An earlier draft ({name}) was unusable: {problem}")
++                    continue
++                draft["name"] = name
++                draft["order"] = (seen, -n)  # in a tie, the later reply wins, and solve.py before its variants
++                drafts.append(draft)
++                if candidate is shared:
++                    main = draft
++                if draft["score"] > 0.9999:
++                    break
++            if probe and api.calls_left > 0 and not (drafts and best_of(drafts)["score"] > 0.9999):
++                entries = practice
++                if main:
++                    entries = [{**p, **{k: main["results"][p["id"]].get(k) for k in ("submitted", "score")}}
++                               if main["results"].get(p["id"]) else p for p in practice]
++                origin = f"{main['name']}, which scored {main['score']:.3f}" if main else "an unusable draft"
++                output = run_probe(shared if main else base, probe, entries, clock)
+                 probes.append(f"OUTPUT OF A PROBE SCRIPT written with {origin}:\n{output}")
+         if drafts and best_of(drafts)["score"] > 0.9999:
+             break
++
++
++def evaluate(files, tested, api):
++    """(draft, None), or (None, what is wrong with it)."""
++    problem = check(files)
++    if problem is None and "solve" not in files.get("solve.py", ""):
++        problem = "solve.py does not define solve(puzzle)"
++    if problem:
++        return None, problem
++    try:
++        report = api.try_out(files, [p["id"] for p in tested])
++        results = {r["id"]: r for r in report["results"]}
++        scores = {p["id"]: (results.get(p["id"]) or {}).get("score") or 0.0 for p in tested}
++    except Exception as exc:
++        return None, f"the try-out failed: {clip(repr(exc), 500)}"
++    return {"files": files, "scores": scores, "score": sum(scores.values()) / len(tested), "results": results,
++            "error": report.get("error"), "log": report.get("log"), "local": None}, None
+ 
+ 
+ def ask(api, prompts):
+@@ -265,7 +323,7 @@
+ 
+ 
+ def best_of(drafts):
+-    return max(enumerate(drafts), key=lambda d: (round(d[1]["score"], 6), d[0]))[1]  # the later one in a tie
++    return max(drafts, key=lambda d: (round(d["score"], 6), d["order"]))
+ 
+ 
+ def choose_shown(practice):
+@@ -311,17 +369,23 @@
+     return f"{sum(values) / len(values):.2f}" if values else "n/a"
+ 
+ 
++def per_level(scores, practice):
++    return ", ".join(mean(scores[p["id"]] for n, p in enumerate(practice) if n % 5 == k and p["id"] in scores)
++                     for k in range(5))
++
++
+ def describe(drafts, practice, shown, probes):
+     best = best_of(drafts)
+-    scores, local = best["scores"], best["local"]
+-    parts = [f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1 on {len(scores)} practice puzzles. "
+-             "Write a better version of it. The draft:", show(best["files"])]
++    scores, local = best["scores"], best["local"] or {}
++    parts = ["\n\nALL DRAFTS SO FAR, with the mean score and the mean per level, easiest first:"]
++    parts += [f"- {d['name']}: {d['score']:.3f} ({per_level(d['scores'], practice)})" for d in drafts]
++    parts.append(f"\nTHE BEST DRAFT SO FAR is {best['name']}. It scored {best['score']:.3f} out of 1 on {len(scores)} "
++                 "practice puzzles. Write a better version of it. The draft:")
++    parts.append(show(best["files"]))
+     unseen = [s for i, s in scores.items() if i not in shown]
+     if unseen:
+         parts.append(f"Mean on the puzzles printed above: {mean(s for i, s in scores.items() if i in shown)}; "
+                      f"on puzzles not printed above: {mean(unseen)}. A gap points to rules guessed wrongly.")
+-    levels = [[scores[p["id"]] for n, p in enumerate(practice) if n % 5 == k and p["id"] in scores] for k in range(5)]
+-    parts.append("Mean per level, easiest first: " + ", ".join(mean(v) for v in levels))
+     if best["error"]:
+         parts.append("First error: " + clip(best["error"], 2500))
+     if best["log"]:
+@@ -329,10 +393,14 @@
+     if local:
+         parts.append(f"Slowest of {len(local)} puzzles timed: {max(t for t, _ in local.values()):.2f} s of the 2 s allowed.")
+ 
+-    failed = [(n // 5, n % 5, p) for n, p in enumerate(practice) if scores.get(p["id"], 1) < 0.9999]
+-    parts.append(f"\nIt earned less than 1 on {len(failed)} puzzles. Some of them, from all levels:")
++    failed = [(n % 5, p) for n, p in enumerate(practice) if scores.get(p["id"], 1) < 0.9999]
++    parts.append(f"\nIt earned less than 1 on {len(failed)} puzzles. Some of them:")
++    fresh = [f for f in failed if f[1]["id"] not in shown]
++    known = [f for f in failed if f[1]["id"] in shown]
++    # new evidence first, then the puzzles printed above, then whatever still fits
++    chosen = (fresh[:FRESH] + known + fresh[FRESH:])[:FAILED]
+     used = 0
+-    for _, level, p in sorted(failed, key=lambda f: f[:2])[:FAILED]:
++    for level, p in chosen:
+         i = p["id"]
+         text = f"--- {i} (printed above)\nanswer: {dump(p['answer'], 3000)}" if i in shown else show_puzzle(p)
+         text += (f"\nthe draft said: {dump((best['results'].get(i) or {}).get('submitted'), 3000)}"
+@@ -341,7 +409,7 @@
+             seconds, trouble = local[i]
+             text += f", {seconds:.2f} s" + (f"\n{trouble}" if trouble else "")
+         if used and used + len(text) > FAILED_CHARS:
+-            break
++            continue
+         used += len(text)
+         parts.append(text)
+ 
+@@ -351,15 +419,17 @@
+             return {i: d["scores"][i] - s for i, s in scores.items() if d["scores"][i] > s + 1e-9}
+         other = max(others, key=lambda d: (sum(gains(d).values()), d["score"]))
+         better = gains(other)
+-        parts.append(f"\nANOTHER DRAFT scored {other['score']:.3f}. It did better than the best one on: "
++        parts.append(f"\nANOTHER DRAFT, {other['name']}, scored {other['score']:.3f}. It did better than the best one on: "
+                      f"{', '.join(map(str, better)) or 'no puzzle'}.")
+         source = show(other["files"])
+         if len(source) <= OTHER_CHARS:
+             parts.append("Take over what it does better, and do not repeat what made it worse. Its source:\n" + source)
+     parts += ["\n" + text for text in probes]
+     parts.append("\nFind the cause behind the failures before you write: a rule misread, a case not handled, too weak a "
+-                 "search, or too little time. Trace at least one failure by hand. Fix causes, not single puzzles, and keep "
+-                 "what already works. If the approach itself is the limit, replace it.")
++                 "search, or too little time. Trace at least one failure by hand. Scores between 0 and 1 show how partial "
++                 "credit is given: work that out, and where a full solution is out of reach, aim for the most credit. "
++                 "Doubt the rules in the docstring of the draft that the failures contradict. Fix causes, not single "
++                 "puzzles, and keep what already works. If the approach itself is the limit, replace it.")
+     return "\n".join(parts)
+ 
+ 
+@@ -373,7 +443,7 @@
+ 
+ def diagnose(files, practice, scores, clock):
+     """{id: (seconds, trouble)} for failed puzzles first, then for some solved ones. Empty if anything goes wrong."""
+-    if clock["left"] < 40:
++    if clock["left"] < 70:
+         return {}
+     start = time.time()
+     chosen = sorted(practice, key=lambda p: scores[p["id"]] > 0.9999)[:DIAGNOSED]
+@@ -411,7 +481,7 @@
+     start = time.time()
+     try:
+         with tempfile.TemporaryDirectory() as folder:
+-            write_files(folder, {**files, "probe.py": probe, "practice.json": json.dumps(practice)})
++            write_files(folder, {**files, "probe.py": probe, "practice.json": json.dumps(practice, default=repr)})
+             path = os.path.join(folder, "output.txt")
+             ending = ""
+             with open(path, "w", encoding="utf-8") as out:
+@@ -431,8 +501,9 @@
+ # ---------------------------------------------------------------- writing the next improver
+ 
+ def rewrite(files, record, api):
+-    request = "\n".join([IMPROVER % record["budget"], "\nTHE PROGRAM", show(files),
+-                         "\nITS LAST JOB", clip(json.dumps(record), 20000)])
++    budget = {"calls": 4, "trials": 400, **(record.get("budget") or {})}
++    request = "\n".join([IMPROVER % budget, "\nTHE PROGRAM", show(files),
++                         "\nITS LAST JOB", clip(json.dumps(record, default=repr), 20000)])
+     working, base, feedback = None, files, ""
+     for _ in range(2):
+         changed = parse_files((ask(api, [request + feedback]) or [None])[0] or "")
+@@ -488,7 +559,10 @@
+ 
+ 
+ def parse_files(reply):
+-    found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)^" + END, reply.replace("\r\n", "\n"), flags=re.S | re.M)
++    reply = reply.replace("\r\n", "\n")
++    found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)^" + END, reply, flags=re.S | re.M)
++    if not found:  # a single file whose last line was forgotten; if it was cut off, it will hardly compile
++        found = re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*)\Z", reply, flags=re.S | re.M)
+     files = {}
+     for name, text in found:
+         fenced = re.fullmatch(r"\s*```\w*\n(.*?)\n?```\s*", text, flags=re.S)

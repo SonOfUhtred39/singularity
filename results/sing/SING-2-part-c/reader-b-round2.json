@@ -1,0 +1,266 @@
+{
+  "disagreements": [
+    {
+      "line": "line1",
+      "name": "EXPLORE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It sets how many characters of explore.py output are shown in the prompt and is interpolated directly into EXPLORING, without affecting how explore.py runs."
+    },
+    {
+      "line": "line2",
+      "name": "PROBE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It sets how many characters of probe.py output are shown in the prompt and is interpolated directly into PROBE, without affecting how probe.py runs."
+    },
+    {
+      "line": "line3",
+      "name": "to_json",
+      "final_kind": "prompt",
+      "reason": "It is a safe JSON serializer used solely to format record, submitted answers, and scoring_evidence comparisons for prompt text."
+    },
+    {
+      "line": "line3",
+      "name": "PROBE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It only controls how many characters of probe source and output are shown to the model in the next prompt, not how the probe executes."
+    },
+    {
+      "line": "line4",
+      "name": "companion",
+      "final_kind": "prompt",
+      "reason": "The other reader is right: the draft chosen by companion() is never returned or edited directly and is only shown to the model inside standing()."
+    },
+    {
+      "line": "line4",
+      "name": "END",
+      "final_kind": "search",
+      "reason": "The other reader is right: END produces the exact same string as original.py and only uses MARK so lenient parse_files() does not misparse improve.py itself."
+    },
+    {
+      "line": "line4",
+      "name": "show",
+      "final_kind": "search",
+      "reason": "The other reader is right: show() produces identical output to original.py and only uses MARK so lenient parse_files() does not misparse improve.py itself."
+    },
+    {
+      "line": "line5",
+      "name": "PROBE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It only caps how many characters of probe.py output are placed into the next request, rather than changing how the probe tool runs."
+    },
+    {
+      "line": "line5",
+      "name": "TUNE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It only caps how many characters of tune.py printed output are placed into later prompts, without affecting how tune.py runs or writes variant.py."
+    },
+    {
+      "line": "line6",
+      "name": "no_progress",
+      "final_kind": "prompt",
+      "reason": "The other reader is right: no_progress() is only used to decide whether to append the STUCK prompt text and never alters search control flow."
+    },
+    {
+      "line": "line6",
+      "name": "experiment",
+      "final_kind": "tools",
+      "reason": "The other reader is right: experiment() is the main dispatcher that invokes run_explore() locally with scored_answers(), delegating any tuned-option try-out to try_rival()."
+    },
+    {
+      "line": "line7",
+      "name": "PROBE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It caps how many characters of probe output are shown in the next prompt and is interpolated into SOLVER, without changing probe execution."
+    },
+    {
+      "line": "line8",
+      "name": "exact_tells",
+      "final_kind": "search",
+      "reason": "On its own it runs no local code and instead inspects try-out scores to choose the variant-selection strategy (direct try_out vs. screen-then-try_out)."
+    },
+    {
+      "line": "line9",
+      "name": "PROBE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It sets how many characters of probe output are shown in the next prompt and is interpolated into PROBE, without affecting probe execution."
+    },
+    {
+      "line": "line10",
+      "name": "PROBE_CHARS",
+      "final_kind": "prompt",
+      "reason": "It sets how many characters of probe output are shown in the next prompt and is interpolated into PROBING, without affecting probe execution."
+    }
+  ],
+  "can_be_taken_out": {
+    "line1": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for submitting alt_*.py and explore.py (with practice.json, results.json, and tuned/), minimal raw probe/diagnose output insertion, and the no-file review stop rule stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Post-perfect review rounds lose their generalization checklist, stalled rounds no longer trigger reframing, and explore.py/alt_*.py are used less effectively without coaching or rival/loss diffs."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All solver/failure/history/hold-back prompts, explore() analysis runs, diagnose() timings/tracebacks, and popping explore.py before try_out stay, while alt_*.py, tuned/ scoring, tie-wins, and review prompts go with search.",
+        "side_effects_on_kept_kinds": "The read_tuned() half of explore() becomes unused because scoring an extra tuned solver is a search change, and original.py's full-practice trial loop may run fewer rounds if practice is large."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All solver/hold-back/failure/history/STALLED/TIES/REVIEW prompts, alt_*.py alternatives, tie-breaking, and review search stay, while explore.py/diagnose() code and the prompts requesting or displaying them go (shared run()/write_files() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "The tuned/ scoring branch in search becomes inactive and post-perfect review stops after a single pass because no stress-test explore.py runs."
+      }
+    },
+    "line2": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for settings.py/settings_*.py and probe.py (with practice.json), plus minimal raw probe and local-timing/traceback output insertion, stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Parallel opening drafts receive identical prompts without ANGLES, post-perfect review rounds lack REVIEW criteria, and solvers are not instructed to print caught tracebacks so run_locally() detects fewer hidden errors."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/failure/seen-unseen/rival/STALLED/REFINE/LAST prompts, run_probe(), run_locally(), and popping probe.py before try_out stay, while parallel opening, settings_*.py variants, review rounds, loose_solver, and their prompts go.",
+        "side_effects_on_kept_kinds": "run_locally() trouble counts no longer break ties in best_of() (feeding only prompt diagnostics), and unusable or probe-only replies can no longer be salvaged."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/seen-unseen/failure/rival/ANGLES/STALLED/REFINE/REVIEW/LAST prompts, parallel opening, settings_*.py variants, review rounds, and lenient parsing stay, while run_probe()/run_locally() and their prompt lines go (BOOT/run_python() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "best_of() loses its local-trouble tie-breaker (degrading cleanly to later round then non-variant), probe-only replies vanish, and describe() lacks local timings and lucky-puzzle warnings."
+      }
+    },
+    "line3": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for variant_*.py and probe.py (with practice.json and attempts.json), minimal raw probe and timer output insertion, and the no-file review stop rule stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Post-perfect review rounds lose review questions, stale-round tracking triggers no prompt change, and variants/probes are guided less well without scoring_evidence, history, or notes."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold-back/failure/notes/history/scoring_evidence/stale prompts, run_probe() with attempts.json, measure_time(), and popping probe.py stay, while variant_*.py, review rounds, subsampling, and their prompts go.",
+        "side_effects_on_kept_kinds": "Probe-only replies are rejected by original.py's check(), and formatting or tool exceptions are no longer caught by safely()."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold-back/failure/notes/history/scoring_evidence/stale/review prompts, variant_*.py scoring, review rounds, and safe parsing stay, while run_probe()/measure_time() and their prompt lines go (run_script()/set_limits() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "Probe-only replies and probe-driven extra review rounds disappear, and describe() loses per-puzzle CPU timings."
+      }
+    },
+    "line4": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for variant_*.py and probe.py (with practice.json), minimal raw probe and run_notes output insertion, and unchanged-file review stop protocol stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Parallel opening drafts receive identical prompts without ANGLES, post-perfect review lacks REVIEW criteria, brief retry only trims an already-short 10-puzzle prompt, and solvers stop printing caught tracebacks for run_notes()."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold-back/standing/companion/never-solved/partial-credit/LAST prompts, run_probe(), run_notes(), and popping probe.py stay, while parallel opening, variant_*.py, tie-winning repairs, review rounds, brief/plain recovery, and their prompts go.",
+        "side_effects_on_kept_kinds": "Without parallel opening drafts or variants, companion() only compares earlier sequential drafts, and empty or failing rounds no longer trigger brief/plain recovery."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold-back/standing/companion/ANGLES/VARIANTS/LAST/REVIEW prompts, parallel opening, variant_*.py, place() tie-wins, brief/plain recovery, and review search stay, while run_probe()/run_notes() and their prompt text go (run_script()/dry_run() stay in improve_tools.py for rewrite()).",
+        "side_effects_on_kept_kinds": "Post-perfect review runs at most once because no stress-test probe can reset reviewed, and standing() loses local crash and timing notes."
+      }
+    },
+    "line5": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for variant.py, probe.py, and tune.py (with practice.json, results.json, and variant.py output), plus minimal raw script and diagnose output insertion, stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Parallel opening drafts receive identical prompts without ANGLES, the post-perfect review round lacks REVIEW criteria, and variant.py/tune.py lose anti-overfitting and design guidance."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/choose_shown/describe/CAUSES/STUCK/LAST prompts, diagnose(), run_script() for probe.py, and popping probe.py stay, while parallel opening, variant.py/tune.py scoring, review, confirm(), and their prompts go.",
+        "side_effects_on_kept_kinds": "The tune.py variant-rewriting half of run_script() becomes unused because scoring an alternative variant.py is a search change."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/ANGLES/choose_shown/describe/VARIANT/CAUSES/STUCK/REVIEW/LAST prompts, parallel opening, variant.py scoring, rank()/best_of(), review, and confirm() stay, while diagnose()/run_script() and their prompts go (write_files()/toy_run() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "The tune.py-generated variant substitution branch in refine() disappears (only model-written variant.py is scored), and describe() loses local timings and tracebacks."
+      }
+    },
+    "line6": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for options.py/options_*.py and explore.py (with practice.json, scored.json, and options.py output), plus minimal raw explore and run_puzzles output insertion, stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Post-perfect review lacks REVIEW criteria, no_progress() is unused without STUCK, explore.py source is no longer echoed back, and solvers are not instructed to print caught tracebacks for run_puzzles()."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold-back/describe/no_progress/STUCK/quoted-rival/broken-reply prompts, run_explore() with scored.json, run_puzzles(), and popping explore.py stay, while options_*.py, tuned options.py scoring, review, parse_fenced, and their prompts go.",
+        "side_effects_on_kept_kinds": "The fetch-back of tuned options.py in run_explore() becomes unused because scoring tuned options.py via try_rival() is a search change."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold-back/describe/no_progress/STUCK/REVIEW/LAST prompts, options_*.py scoring, tie-breaking, review, and lenient parsing stay, while run_explore()/run_puzzles()/experiment() and their prompts go (LIMITS/run_local() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "Tuned options.py scoring disappears (leaving only explicit options_*.py variants), and describe() loses slowest-puzzle timings and local tracebacks."
+      }
+    },
+    "line7": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for solve_b..e.py and probe.py (with practice.json, results.json, and scored.json), minimal raw probe and local_report output insertion, and the no-file review stop rule stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Post-perfect review rounds lose review questions, last-round variants lose risk-splitting advice, and remember()/recall()/overview()/carry_over()/compare() are removed."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold_back/carry_over/describe/remember/recall/overview prompts, local_report(), probe_report() with results.json/scored.json, and popping probe.py stay, while solve_b..e.py variants, rescue(), review rounds, and their prompts go.",
+        "side_effects_on_kept_kinds": "Probe-only replies fail original.py's check(), and scored.json holds fewer distinct answers because no variant drafts are tried."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold_back/carry_over/describe/remember/recall/overview/closing/compare prompts, solve_b..e.py variants, rescue(), review rounds, and lenient parsing stay, while local_report()/probe_report() and their prompts go (run()/write_files() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "Probe-only replies vanish, remember()/recall() contain only session notes without probe findings, and standing loses local timing/crash summaries."
+      }
+    },
+    "line8": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for VARIANTS/VARIANT, probe.py, and tuned.py (with practice.json and results.json), minimal raw probe/measure/screening output insertion, and the KEEP review stop rule stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Parallel opening drafts receive identical prompts without SLANTS, the HARDEN review round lacks hardening questions, and show_alternatives()/rival/unseen summaries vanish."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/hold-back/standing/show_failures/show_alternatives/rival prompts, measure(), run_probe() analysis with results.json, and popping probe.py stay, while parallel opening, VARIANT switches, exact_tells(), tuned.py scoring, widen(), HARDEN, play_off(), and their prompts go.",
+        "side_effects_on_kept_kinds": "The local screen() tool and tuned.py readback become completely unused because there are no variants to pre-screen or tuned drafts to try out."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/SLANTS/LAST/HARDEN/hold-back/standing/show_failures/show_alternatives prompts, parallel opening, VARIANT direct scoring (HOW_TRIED), widen(), HARDEN review, and play_off() stay, while measure()/screen()/run_probe() and their prompts go (run_process()/write_files() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "Local pre-screening of up to 12 variants (and exact_tells()) disappears so only allowed variants go directly to try_out, tuned.py scoring vanishes, and show_alternatives() falls back to plain JSON equality instead of same()."
+      }
+    },
+    "line9": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for variant_*.py and probe.py (with practice.json, attempts.json, and file-writing), minimal raw probe/timing/diagnose output insertion, and the unchanged-file review stop rule stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Situational guidance (FIRST/REPAIR/LOW/STUCK/UNUSABLE/REVIEW/LAST), round notes, unified diffs, gains, and unsolved lists vanish, making probe and review rounds less focused."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/70 KB puzzles/standing/describe/FIRST/REPAIR/LOW/STUCK/UNUSABLE/LAST/notes/gains/unsolved prompts, probe execution with attempts.json, timing(), diagnose(), and popping probe.py stay, while variant_*.py, probe-written scoring, caching, review rounds, and their prompts go.",
+        "side_effects_on_kept_kinds": "The collect() file-readback half of run_script() becomes unused because scoring probe-written solver files is a search change, and probe-only replies fail original.py's check()."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/70 KB puzzles/standing/describe/situational prompts, variant_*.py scoring, score/describe caching, tie-breaking, and review rounds stay, while probe execution, timing(), diagnose(), and their prompts go (run_script()/limit() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "Scoring of probe-written solver files and probe-only replies disappear (leaving only explicit variant_*.py), and describe() loses local timings and crash diagnoses."
+      }
+    },
+    "line10": {
+      "prompt": {
+        "yes": true,
+        "what_stays": "Minimal format rules for switches.json and probe.py (with practice.json and scores.json), plus minimal raw probe and local-run output insertion, stay so kept search and tools can operate.",
+        "side_effects_on_kept_kinds": "Parallel opening drafts receive identical prompts without ANGLES, scoring_facts()/better_answer()/others() vanish, and solvers stop printing custom diagnostics so run_local() captures only timings and uncaught crashes."
+      },
+      "search": {
+        "yes": true,
+        "what_stays": "All SOLVER/70 KB puzzles/describe/scoring_facts/failures/better_answer/others/unusable prompts, run_local(), run_probe() with scores.json, and popping probe.py stay, while parallel opening, switches.json, constants(), use_leftovers(), and their prompts go.",
+        "side_effects_on_kept_kinds": "scores.json and scoring_facts() contain only main-draft answers instead of tried switch overrides, and probe-only replies fail original.py's check()."
+      },
+      "tools": {
+        "yes": true,
+        "what_stays": "All SOLVER/70 KB puzzles/describe/scoring_facts/failures/better_answer/others/SWITCHING/switch_summary prompts, parallel opening, switches.json, constants(), and use_leftovers() stay, while run_local()/run_probe()/timed() and their prompts go (run_script()/set_limits()/write_files() stay for rewrite()).",
+        "side_effects_on_kept_kinds": "Probe-only replies disappear, SOLVER drops the local diagnostic-printing instruction, and describe()/failures()/others() lose local timings, crashes, and printed diagnostics."
+      }
+    }
+  }
+}

@@ -1,0 +1,107 @@
+[
+ {
+  "line": "line1",
+  "name": "EXPLORE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line2",
+  "name": "PROBE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line3",
+  "name": "to_json",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line3",
+  "name": "PROBE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line4",
+  "name": "companion",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line4",
+  "name": "END",
+  "final_kind": "search",
+  "a": "search",
+  "b": "search"
+ },
+ {
+  "line": "line4",
+  "name": "show",
+  "final_kind": "search",
+  "a": "search",
+  "b": "search"
+ },
+ {
+  "line": "line5",
+  "name": "PROBE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line5",
+  "name": "TUNE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line6",
+  "name": "no_progress",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line6",
+  "name": "experiment",
+  "final_kind": "tools",
+  "a": "tools",
+  "b": "tools"
+ },
+ {
+  "line": "line7",
+  "name": "PROBE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line8",
+  "name": "exact_tells",
+  "final_kind": "unsorted (stays in every version)",
+  "a": "tools",
+  "b": "search"
+ },
+ {
+  "line": "line9",
+  "name": "PROBE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ },
+ {
+  "line": "line10",
+  "name": "PROBE_CHARS",
+  "final_kind": "prompt",
+  "a": "prompt",
+  "b": "prompt"
+ }
+]

@@ -1,0 +1,630 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -147,6 +147,21 @@
+     s = reply.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+     head = r"^[ \t]*=== (FILE|REPLACE): (\S+) ===[ \t]*$"
+     headers = list(re.finditer(head, s, re.M))
++    # Full improver source can contain literal format examples in its prompts.
++    # A header inside a block is data until the block terminator.
++    if headers:
++        boundaries = []
++        cursor = 0
++        terminator = re.compile(r"^[ \t]*" + re.escape(END) + r"[ \t]*$", re.M)
++        for m in headers:
++            if m.start() < cursor:
++                continue
++            boundaries.append(m)
++            stop = terminator.search(s, m.end())
++            if stop is None:
++                return None, "Incomplete file or replacement. Use shorter edits."
++            cursor = stop.end()
++        headers = boundaries
+     trial = dict(base)
+     if headers:
+         kinds = {m[1] for m in headers}
+@@ -214,21 +229,27 @@
+ 
+ 
+ def partition(practice, calls, trials, baseline):
++    """Separate development, fresh diagnostic cases and blind selection."""
+     n = len(practice)
+     sizes = [len(dump(p["puzzle"])) for p in practice]
+     rng = random.Random(81239)
+     order = spread(range(n), sizes, rng)
+     slots = max(1, calls + int(baseline))
+     if not n or not trials:
+-        return [], [], order, sizes
+-    # Reserve a blind comparison and leave room for testing a repaired draft.
++        return [], [], [], order, sizes
+     hold = 0
+-    if n >= 14 and trials >= 8*slots + 6:
+-        hold = min(max(4, n//4), trials//7)
++    if n >= 10 and trials >= 5*slots + 6:
++        hold = min(max(3, n//4), trials//(2*slots))
+     hidden = order[:hold]
+-    visible = spread(order[hold:], sizes, rng)
+-    width = min(len(visible), max(1, (trials - 2*hold)//slots))
+-    return visible[:width], hidden, visible, sizes
++    rest = spread(order[hold:], sizes, rng)
++    # Reserve a common blind comparison for every draft. On large datasets
++    # leave roughly half the budget for selection, with a broad development
++    # panel and two successive opportunities to diagnose generalization.
++    width = min(len(rest), max(1, trials//slots - hold))
++    fresh = min(2*width//5, max(0, width-6)) if calls >= 3 else 0
++    wave = rest[:fresh]
++    visible = rest[fresh:]
++    return visible[:width-fresh], wave, hidden, visible, sizes
+ 
+ 
+ def candidate(files, label):
+@@ -245,11 +266,14 @@
+         report = api.try_out(d["files"], ids) or {}
+     except Exception as exc:
+         report = {"error": str(exc)}
++    if not isinstance(report, dict):
++        report = {"error": "Invalid evaluation report"}
+     if report.get("error"):
+         d["errors"].append(clip(report["error"], 1800))
+     if report.get("log"):
+         d["log"] = str(report["log"])[-1000:]
+-    for row in report.get("results") or []:
++    rows = report.get("results")
++    for row in rows if isinstance(rows, (list, tuple)) else ():
+         if not isinstance(row, dict) or "id" not in row:
+             continue
+         i = lookup.get(dump(row["id"]))
+@@ -261,7 +285,13 @@
+                 v = 0.
+         except (ValueError, TypeError, OverflowError, KeyError):
+             v = 0.
+-        d["results"][i] = (min(1., max(0., v)), row.get("submitted"))
++        answer = row.get("submitted")
++        # Avoid retaining large outputs across every candidate and panel.
++        if answer is not None:
++            raw = dump(answer)
++            if len(raw) > 60000:
++                answer = clip(raw, 12000)
++        d["results"][i] = (min(1., max(0., v)), answer)
+     for i in todo:
+         if i not in d["results"]:
+             d["missing"].add(i)
+@@ -306,13 +336,53 @@
+     return s
+ 
+ 
++def discrepancy(reference, answer):
++    """Locate concrete disagreements even when long outputs are clipped."""
++    if reference == answer:
++        return ""
++    pending = [("$", reference, answer)]
++    found = []
++    visited = 0
++    while pending and len(found) < 4 and visited < 1500:
++        path, a, b = pending.pop()
++        visited += 1
++        if a == b:
++            continue
++        if isinstance(a, dict) and isinstance(b, dict):
++            missing = [k for k in a if k not in b]
++            extra = [k for k in b if k not in a]
++            if missing or extra:
++                found.append(f"{path} missing {clip(dump(missing),80)} extra {clip(dump(extra),80)}")
++            for k in reversed(list(a)[:200]):
++                if k in b:
++                    pending.append((path+"["+clip(dump(k),45)+"]", a[k], b[k]))
++        elif isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
++            if len(a) != len(b):
++                found.append(f"{path} lengths {len(a)} vs {len(b)}")
++            for j in range(min(len(a), len(b), 500)-1, -1, -1):
++                pending.append((f"{path}[{j}]", a[j], b[j]))
++        elif isinstance(a, str) and isinstance(b, str) and len(a)+len(b) > 180:
++            j = next((j for j, (x,y) in enumerate(zip(a,b)) if x != y),
++                     min(len(a),len(b)))
++            found.append(f"{path} first difference at {j}: "
++                         f"{a[max(0,j-12):j+35]!r} vs {b[max(0,j-12):j+35]!r}")
++        else:
++            found.append(f"{path} {clip(dump(a),75)} vs {clip(dump(b),75)}")
++    return clip(" | ".join(found), 440)
++
++
+ def example(practice, i, contenders, cap):
+     p = practice[i]
+     fields = [("input", dump(p["puzzle"])), ("reference", dump(p["answer"]))]
+     for d in contenders:
+         if i in d["results"]:
+             v, answer = d["results"][i]
+-            fields.append((f"{d['label']} score {v:.5g}", dump(answer)))
++            raw = dump(answer)
++            fields.append((f"{d['label']} score {v:.5g}", raw))
++            if v < .999999 and len(raw)+len(fields[1][1]) > cap//2:
++                delta = discrepancy(p["answer"], answer)
++                if delta:
++                    fields.append(("reference vs submission (may be nonunique)", delta))
+     left = max(80, cap - 100 - sum(len(k) for k, _ in fields))
+     limits = {}
+     for j, (k, v) in enumerate(sorted(fields, key=lambda t: len(t[1]))):
+@@ -378,11 +448,76 @@
+                 yield i
+ 
+ 
++def cohort_report(pool, panel):
++    fresh = [i for i in panel if i in pool[0].get("fresh", set())]
++    if not fresh or len(fresh) == len(panel):
++        return ""
++    early = [i for i in panel if i not in pool[0]["fresh"]]
++    lines = [f"Earlier {len(early)} / newly revealed {len(fresh)} means. "
++             "A small sample can be noisy. Look for a common cause of failures."]
++    for d in pool:
++        lines.append(f"{d['label']} {mean(d,early):.4f} / {mean(d,fresh):.4f}")
++    return "\n".join(lines)
++
++
++def outcome_patterns(best, pool, panel, practice, sizes):
++    """Summarize recurring failure regimes without assuming an answer schema."""
++    def shape(x):
++        if isinstance(x, dict):
++            return ("keys " + clip(dump(sorted(map(str, x.keys()))), 100))
++        if isinstance(x, (list, tuple, str)):
++            n = len(x)
++            inner = type(x[0]).__name__ if n and not isinstance(x, str) else ""
++            return f"{type(x).__name__}({inner}) length {n}"
++        return type(x).__name__
++
++    groups = collections.defaultdict(list)
++    for i in panel:
++        p = practice[i]
++        groups["input " + shape(p["puzzle"])].append(i)
++        groups["reference " + shape(p["answer"])].append(i)
++        v, answer = best["results"].get(i, (0., None))
++        if v < .999999:
++            groups["imperfect submission " + shape(answer)].append(i)
++    rows = []
++    overall = mean(best, panel)
++    for key, ids in groups.items():
++        if len(ids) < 2 or len(ids) == len(panel):
++            continue
++        avg = mean(best, ids)
++        rival = max(pool, key=lambda d: mean(d, ids))
++        gain = mean(rival, ids)-avg
++        importance = (max(0., overall-avg) + gain)*math.sqrt(len(ids))
++        if importance < .04:
++            continue
++        line = f"{key}: n={len(ids)}, leader={avg:.3f}"
++        if gain > .001:
++            line += f", {rival['label']}={avg+gain:.3f}"
++        rows.append((importance, line))
++    if not rows:
++        return ""
++    return ("Recurring patterns, exploratory and potentially confounded. "
++            "Only input features are available before solving.\n" +
++            "\n".join(line for _, line in sorted(rows, reverse=True)[:6]))
++
++
+ def evidence(best, pool, panel, practice, sizes, independent):
+     if not panel:
+         return "No measured scores available.", set()
+     others = [d for d in pool if d is not best]
+     parts = ["PAIRED PRACTICE RESULTS", summary(best, panel, sizes)]
++    cohorts = cohort_report(pool, panel)
++    if cohorts:
++        parts.append(cohorts)
++    patterns = outcome_patterns(best, pool, panel, practice, sizes)
++    if patterns:
++        parts.append(patterns)
++    if others:
++        ceiling = sum(max(score(d,i) for d in pool) for i in panel)/len(panel)
++        joint = sum(max(score(d,i) for d in pool) < .999999 for i in panel)
++        parts.append(f"Best observed per-case choice across all methods: {ceiling:.5f}. "
++                     f"All methods imperfect on {joint}/{len(panel)}. "
++                     "A small gap to this choice favors a new mechanism over routing.")
+     if best["log"] and best["errors"]:
+         parts.append("Leader log tail\n" + best["log"])
+     for d in others[-5:]:
+@@ -411,9 +546,35 @@
+     if best["errors"]:
+         groups.insert(0, [i for i in panel if i in best["missing"] or
+                           best["results"].get(i, (0, None))[1] is None])
++    common = sorted(fail, key=lambda i: (max(score(d,i) for d in pool), sizes[i]))
++    fresh = [i for i in fail if i in best.get("fresh", set())]
++    if fresh:
++        groups.insert(0, sorted(fresh, key=lambda i: score(best,i)))
++    groups.insert(1, common)
++    # Expose regressions from the most recent experiment even if another
++    # rival has greater aggregate upside.
++    last = pool[-1]
++    if len(pool) > 1:
++        previous = max(pool[:-1], key=lambda d: rank(d, panel))
++        _, improved, regressed = paired(previous, last, panel)
++        if regressed:
++            groups.insert(2, regressed)
++        if improved:
++            groups.insert(3, improved)
++    # Nearby successes make useful controls for diagnosing a failed assumption.
++    solved = [i for i in panel if score(best,i) >= .999999]
++    controls = []
++    if solved:
++        for i in common[:5]:
++            controls.append(min(solved, key=lambda j: abs(sizes[i]-sizes[j])))
++    groups.insert(4, controls)
+     order = list(interleave(groups))
+     contain = [best] + ([rival] if rival and not independent else [])
+-    text, shown = examples(practice, order, 14000 if independent else 19000, contain, 16)
++    if len(pool) > 1 and not independent:
++        comparison = previous if last is best else last
++        if all(comparison is not d for d in contain) and (improved or regressed):
++            contain.append(comparison)
++    text, shown = examples(practice, order, 14000 if independent else 21000, contain, 16)
+     if text:
+         parts.append("DIAGNOSTIC CASES with actual submissions\n" + text)
+     if rival and not independent:
+@@ -437,6 +598,20 @@
+ core algorithm with substantial upside, not a parameter variation. Where
+ the problem has a natural exact formulation, exploit it as far as feasible.
+ Keep the implementation compact enough to audit and improve.""",
++    "breakthrough": """Several methods have left much of the same score on the
++table. Find the bottleneck they share. Challenge the interpretation of the
++objective, representation, decomposition and search space. Derive an
++alternative that can recover points even where every existing method fails.
++Consider whether an exact special case, a stronger bound, a better inference
++model or a different construction changes what is attainable. Implement
++the most promising idea, preserving a reliable incumbent where useful.
++Changing constants alone is unlikely to resolve a shared limitation.""",
++    "salvage": """The source to edit is a challenger that failed on some cases.
++Its successful behavior or algorithm is worth retaining. Locate the cause
++of the reported failure, including related paths, and repair it. Compare
++with the measured leader. Preserve the challenger's advantages and use
++a reliable alternative on inputs where its assumptions do not hold.
++Return changes relative to the challenger source explicitly marked below.""",
+     "synthesize": """Improve the leader using paired evidence. Explain failures
+ to yourself before coding. Identify the most valuable transferable idea
+ from competing methods and the conditions under which it helps. If quality
+@@ -461,14 +636,52 @@
+ def request(world, practice, visible, starting, best, pool, panel, sizes, stage, note):
+     independent = stage == "independent"
+     fresh = stage in ("initial", "independent")
+-    base = starting if fresh else best["files"]
++    target = pool[-1] if stage == "salvage" else best
++    base = starting if fresh else target["files"]
+     parts = [SOLVER, "WORLD\n" + str(world)]
+     shown = set()
+-    if best is not None:
+-        info, shown = evidence(best, pool, panel, practice, sizes, independent)
++    if independent:
++        # Supply an exclusion list and failure inputs without anchoring the
++        # challenger on implementation details or the previous predictions.
++        methods = []
++        for d in pool:
++            method = strategy(d)
++            if not method:
++                try:
++                    tree = ast.parse(d["files"]["solve.py"])
++                    names = [n.name for n in ast.walk(tree)
++                             if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
++                    method = "Implementation symbols: " + ", ".join(names[:24])
++                except Exception:
++                    method = ""
++            if method:
++                methods.append(f"{d['label']} ({mean(d,panel):.3f}): {method}")
++        if methods:
++            parts.append("APPROACHES ALREADY TRIED. Seek a different mechanism.\n" +
++                         "\n".join(methods[-4:]))
++        if panel:
++            parts.append(f"Leader mean {mean(best,panel):.4f} on {len(panel)} cases. "
++                         "The hard cases below are deliberately oversampled. "
++                         "Retain accuracy on the broader distribution.")
++        hard = sorted(panel, key=lambda i: (max(score(d,i) for d in pool), sizes[i]))
++        difficult = [i for i in hard if score(best,i) < .999999]
++        if difficult:
++            order = interleave([difficult, sorted(difficult, key=lambda i: -sizes[i])])
++            text, shown = examples(practice, order, 11500, limit=10)
++            parts.append("CASES THE CURRENT METHOD STRUGGLES WITH\n" + text)
++    elif best is not None:
++        info, shown = evidence(best, pool, panel, practice, sizes, False)
+         parts.append(info)
+-    if independent and len(base.get("solve.py", "")) > 1200:
+-        parts.append("Write a self-contained solve.py from scratch.")
++    if independent:
++        parts.append("Write a complete self-contained solve.py from scratch.")
++    elif stage == "salvage":
++        parts.append("CHALLENGER SOURCE TO EDIT: " + target["label"] + "\n" + show(base))
++        failed = [i for i in panel if i in target["missing"] or
++                  target["results"].get(i, (0,None))[1] is None]
++        if failed:
++            text, extra = examples(practice, failed, 5500, [target, best], 4)
++            shown.update(extra)
++            parts.append("Possible failure inputs\n" + text)
+     else:
+         parts.append(("STARTING SOURCE" if fresh else "LEADER SOURCE TO EDIT") +
+                      "\n" + show(base))
+@@ -483,8 +696,16 @@
+         text, _ = examples(practice, interleave(groups), 30000 if stage == "initial" else 16000)
+         if text:
+             parts.append("ADDITIONAL PRACTICE EXAMPLES. Numbers are for discussion only.\n" + text)
+-    if note:
++    if note and not independent:
+         parts.append("SEARCH FEEDBACK\n" + note)
++    if stage in ("breakthrough", "synthesize", "final"):
++        parts.append("""Before editing, identify a concrete cause of lost score
++and predict which observable cases the change helps or risks. Distinguish
++incorrect answers from valid lower-quality answers. If earlier approaches
++agree on failures, reconsider their shared assumptions. If they disagree,
++look for a cheap internal verifier or a principled input-dependent choice.
++Use the docstring to record the main change, its rationale and remaining
++failure mode so the next fresh session can build on this experiment.""")
+     parts.extend(["YOUR TASK\n" + TASKS[stage], FORM])
+     if not fresh:
+         parts.append(EDIT)
+@@ -538,15 +759,31 @@
+ def choose_stage(best, pool, panel, explored, remaining):
+     if best is None:
+         return "initial"
+-    if best["errors"] and (not panel or mean(best,panel) < .9):
++    if best["errors"] or best["missing"]:
+         return "repair"
+-    if remaining == 1:
+-        return "final"
+     if not panel:
+-        return "synthesize"
+-    if not explored and mean(best,panel) < .96:
++        return "final" if remaining == 1 else "synthesize"
++    last = pool[-1]
++    if last is not best and last["errors"] and not last.get("salvaged"):
++        gain, wins, losses = paired(best, last, panel)
++        # Spend a repair call on a losing draft only with measured upside.
++        if gain >= max(.25, .025*len(panel)) and len(wins) >= 2:
++            return "salvage"
++    if not explored and remaining > 1 and mean(best,panel) < .98:
+         return "independent"
+-    return "synthesize"
++    if len(pool) >= 2:
++        gap = sum(max(score(d,i) for d in pool)-score(best,i)
++                  for i in panel)/len(panel)
++        deficit = 1-mean(best,panel)
++        if deficit > .12 and gap < .12*deficit:
++            # After an unsuccessful structural rewrite, change the evidence
++            # available to the model instead of repeating the same prompt.
++            if (last.get("stage") == "breakthrough" and last is not best
++                    and deficit > .35 and not last["errors"]):
++                return "independent"
++            if remaining > 1 or deficit > .3:
++                return "breakthrough"
++    return "final" if remaining == 1 else "synthesize"
+ 
+ 
+ def compare_note(previous, draft, best, panel):
+@@ -577,26 +814,51 @@
+     extra = hidden + [i for i in visible if i not in used]
+     if not extra or api.trials_left < 2:
+         return ranked[0]
+-    width = len(ranked)
+-    if width*len(extra) > api.trials_left:
+-        width = max(2, min(width, api.trials_left//max(1, len(hidden))))
+-        if not hidden:
+-            width = 2
+-    finalists = ranked[:width]
+-    extra = extra[:api.trials_left//width]
+-    for d in finalists:
+-        extend(d, practice, extra, api)
+-    common = [i for i in extra if all(i in d["results"] for d in finalists)]
+-    blind = set(hidden).intersection(common)
+-    combined = panel + common
+-
++    # Keep plausible challengers using uncertainty in paired differences.
++    # When all fit, compare all. Otherwise spend more cases on close races.
++    leader = ranked[0]
++    plausible = [leader]
++    for d in ranked[1:]:
++        delta = [score(leader,i)-score(d,i) for i in panel]
++        gap = sum(delta)/max(1,len(delta))
++        se = math.sqrt(sum((v-gap)**2 for v in delta) /
++                       max(1,len(delta)*(len(delta)-1)))
++        if gap <= 1.6*se + .015 or len(plausible) < 2:
++            plausible.append(d)
++    if len(hidden)*len(ranked) <= api.trials_left:
++        finalists = ranked
++    else:
++        width = min(len(plausible), max(2, api.trials_left//max(1,len(hidden))))
++        finalists = plausible[:width]
++
++    blind = set(hidden)
++    common = []
+     def key(d):
+-        # Modestly upweight genuinely unseen inputs, while retaining paired data.
+-        value = (sum(score(d,i) for i in combined) + .5*sum(score(d,i) for i in blind))
+-        value /= max(1, len(combined)+.5*len(blind))
+-        return (round(value, 10), not d["errors"], round(mean(d, common), 10),
+-                rank(d, combined))
+-
++        # Earlier development cases informed repeated model decisions.
++        # Give fresh evidence extra weight, without discarding paired scores.
++        value = sum(score(d,i) for i in panel)
++        weight = len(panel)
++        for i in common:
++            w = 1.75 if i in blind else 1.
++            value += w*score(d,i)
++            weight += w
++        return (round(value/max(1,weight),10), not d["errors"],
++                round(mean(d,common),10), rank(d,panel+common))
++
++    while len(finalists) > 1 and extra and api.trials_left >= len(finalists):
++        width = len(finalists)
++        count = min(len(extra), api.trials_left//width)
++        if width > 2 and count < len(extra):
++            # Spend the reserved blind sample on all finalists before
++            # eliminating any. Subsequent rounds use remaining cases.
++            count = max(1, count*2//3, min(count, len(hidden)-len(common)))
++        batch, extra = extra[:count], extra[count:]
++        for d in finalists:
++            extend(d, practice, batch, api)
++        common.extend(i for i in batch if all(i in d["results"] for d in finalists))
++        finalists.sort(key=key, reverse=True)
++        if width > 2:
++            finalists = finalists[:max(2,(width+1)//2)]
+     return max(finalists, key=key)
+ 
+ 
+@@ -606,9 +868,16 @@
+     trials = max(0, int(api.trials_left))
+     if not calls:
+         return files
++    practice = [p for p in practice if isinstance(p, dict)
++                and all(k in p for k in ("puzzle", "answer", "id"))]
++    unique = {}
++    for p in practice:
++        unique.setdefault(dump(p["id"]), p)
++    practice = list(unique.values())
+     baseline = (len(files.get("solve.py", "")) > 220 and not check(files)
+                 and trials >= 10*(calls+1))
+-    panel, hidden, visible, sizes = partition(practice, calls, trials, baseline)
++    panel, wave, hidden, visible, sizes = partition(practice, calls, trials, baseline)
++    revealed = set()
+     pool = []
+     best = None
+     note = ""
+@@ -622,25 +891,84 @@
+         if api.calls_left <= 0:
+             break
+         remaining = min(calls-turn, int(api.calls_left))
+-        if best and panel and not best["errors"] and mean(best,panel) >= .999999:
++        perfect = best and panel and not best["errors"] and mean(best,panel) >= .999999
++        if wave and best and (remaining <= 2 or perfect):
++            # Reveal disjoint batches before synthesis and final refinement.
++            # Every existing draft is evaluated on the same enlarged panel.
++            count = len(wave)
++            if remaining == 2 and not perfect and count >= 4:
++                count //= 2
++            available = api.trials_left - remaining*len(panel)
++            count = min(count, max(0, available//(len(pool)+remaining)))
++            if count:
++                old = best
++                batch, wave = wave[:count], wave[count:]
++                revealed = set(batch)
++                for d in pool:
++                    extend(d, practice, batch, api)
++                    d["fresh"] = set(revealed)
++                panel += batch
++                visible = batch + visible
++                best = max(pool, key=lambda d: rank(d,panel))
++                note += ("\nThe newly revealed cohort was withheld from all previous calls. "
++                         "Prioritize transferable causes of its failures.")
++                if old is not best:
++                    note += "\nThe new evidence changed the leader to " + best["label"] + "."
++                perfect = not best["errors"] and mean(best,panel) >= .999999
++        if perfect:
++            # If development is saturated, test genuinely unseen cases first.
++            # Stop only after checking available evidence for counterexamples.
+             seen = set(panel)
+-            unseen = [i for i in visible if i not in seen] + hidden
++            unseen = wave + hidden + [i for i in visible if i not in seen]
+             if not unseen:
+                 break
+-            spare = api.trials_left - remaining*len(panel)
+-            count = min(len(unseen), max(0, spare//(len(pool)+remaining)))
++            # A perfect panel warrants a larger counterexample search.
++            # Reserve one full repair comparison if a failure is found.
++            spare = api.trials_left - len(panel)
++            count = min(len(unseen), max(0, spare//(len(pool)+1)))
+             if count:
+                 probe = unseen[:count]
+                 for d in pool:
+                     extend(d, practice, probe, api)
+                 panel += probe
+                 exposed = set(probe)
+-                visible += [i for i in hidden if i in exposed]
++                revealed = exposed
++                for d in pool:
++                    d["fresh"] = set(revealed)
++                visible += [i for i in wave + hidden if i in exposed]
++                wave = [i for i in wave if i not in exposed]
+                 hidden = [i for i in hidden if i not in exposed]
+                 best = max(pool, key=lambda d: rank(d,panel))
+                 if not best["errors"] and mean(best,panel) >= .999999:
+-                    break
++                    # No selection is needed for an undefeated solver.
++                    # Use spare trials to look for a reason to improve it.
++                    rest = unseen[count:]
++                    extra = min(len(rest), max(0, (api.trials_left-len(panel))//2))
++                    if extra:
++                        batch = rest[:extra]
++                        extend(best, practice, batch, api)
++                        if best["errors"] or mean(best,batch) < .999999:
++                            pool = [best]
++                            panel += batch
++                            revealed = set(batch)
++                            best["fresh"] = set(batch)
++                            visible = batch + [i for i in visible if i not in revealed]
++                            wave = [i for i in wave if i not in revealed]
++                            hidden = [i for i in hidden if i not in revealed]
++                            note = "A broader counterexample search found failures."
++                        else:
++                            return best["files"]
++                    else:
++                        return best["files"]
++            else:
++                return best["files"]
++        if panel and best is not None and api.trials_left < len(panel):
++            break
++        if panel and api.trials_left >= len(panel):
++            remaining = min(remaining, api.trials_left//len(panel))
+         stage = choose_stage(best, pool, panel, explored, remaining)
++        if stage == "salvage":
++            pool[-1]["salvaged"] = True
+         prompt, base = request(world, practice, visible, files, best, pool,
+                                panel, sizes, stage, note)
+         try:
+@@ -666,7 +994,8 @@
+             note = "No additional evaluation available. Review by reasoning."
+             continue
+         previous = best
+-        reserve = (remaining-1)*len(panel) + 2*len(hidden)
++        reserve = ((remaining-1)*len(panel)
++                   + (len(pool)+remaining)*(len(wave)+len(hidden)))
+         evaluate(d, practice, panel, api, previous, reserve)
+         if "recovery" in d:
+             error = d["errors"][0]
+@@ -674,6 +1003,10 @@
+             note = "Raw challenger crashed. Backup was tested. Original error:\n" + error
+         else:
+             note = ""
++        d["fresh"] = set(revealed)
++        d["stage"] = stage
++        if stage == "salvage":
++            d["salvaged"] = True
+         pool.append(d)
+         best = max(pool, key=lambda x: rank(x,panel))
+         note += "\n" + compare_note(previous, d, best, panel)
+@@ -685,7 +1018,7 @@
+         return files
+     if not panel or not best["results"]:
+         return best["files"]
+-    return select_final(pool, panel, hidden, visible, practice, api)["files"]
++    return select_final(pool, panel, wave + hidden, visible, practice, api)["files"]
+ 
+ 
+ def record_digest(record):
+@@ -712,7 +1045,10 @@
+ def rewrite(files, record, api):
+     budget = {"calls": 4, "trials": 400}
+     if isinstance(record, dict) and isinstance(record.get("budget"), dict):
+-        budget.update(record["budget"])
++        for key in budget:
++            value = record["budget"].get(key)
++            if type(value) is int and value >= 0:
++                budget[key] = value
+     header = IMPROVER % budget
+     history = record_digest(record)
+     current = files
+@@ -745,7 +1081,12 @@
+         except Exception as exc:
+             feedback = "Call failed: " + clip(exc, 400)
+             continue
+-        proposal, problem = decode(reply, current, "improve.py")
++        if accepted and isinstance(reply, str) and not reply.strip():
++            break
++        try:
++            proposal, problem = decode(reply, current, "improve.py")
++        except Exception as exc:
++            proposal, problem = None, "Invalid response: " + clip(exc, 400)
+         if problem:
+             feedback = "Previous proposal could not be applied: " + problem
+             if reply:

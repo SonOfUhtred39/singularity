@@ -1,0 +1,260 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -1,10 +1,10 @@
+ """An improver of programs.
+ 
+ improve() builds a solver for a world in sessions that follow each other, so that every one after the first learns from
+-real scores. Every request carries the evidence so far: scores by level, failures with processor time and errors, notes
+-of earlier sessions, and the output of an optional probe.py, a script the model may send along to test its ideas on all
+-practice puzzles and on all submissions so far with their scores. A reply may also hold rival versions of solve.py,
+-which are scored with try-outs that would go unused.
++real scores. Every request carries the evidence so far: scores by level, how submissions that differ from the example
++answers were scored, failures with processor time and errors, notes of earlier sessions, and the output of an optional
++probe.py, a script the model may send along to test its ideas on all practice puzzles and on all submissions so far with
++their scores. A reply may also hold rival versions of solve.py, which are scored with try-outs that would go unused.
+ rewrite() writes the next improver, and runs each candidate against a fake api before trusting it.
+ """
+ 
+@@ -16,6 +16,7 @@
+ import subprocess
+ import sys
+ import tempfile
++import time
+ 
+ try:
+     import resource
+@@ -24,15 +25,16 @@
+ 
+ LEVELS = 5
+ SHOWN_CHARS = 70_000  # practice puzzles printed in the request
+-FAILED_CHARS = 30_000  # details of failed ones
++FAILED_CHARS = 36_000  # details of failed ones
+ FAILED = 15
+ RIVAL_CHARS = 40_000  # largest second draft that is printed in full
+ BROKEN_CHARS = 40_000  # largest unusable reply that is printed for repair
+ PROBE = "probe.py"
+-PROBE_SECONDS = 60
++PROBE_SECONDS = 90
+ PROBE_CHARS = 8_000
+ ALTS = ("alt_solve.py", "alt2_solve.py")
+ MEASURE_SECONDS = 70  # for all puzzles together; done at most once per refinement
++OWN_SECONDS = 510  # for all probes and measurements of one job; the improver itself is stopped after 600
+ SLOW = 1.6  # processor seconds that come too close to the limit
+ SCRIPT_MEMORY = 700 * 1024 * 1024  # a script that takes more must not bring down the improver
+ SCRIPT_OUTPUT = 50 * 1024 * 1024
+@@ -88,9 +90,16 @@
+ - attempts.json, a list of all versions scored so far, those of this reply last, as {{"session", "file", "score",
+   "results": [{{"id", "submitted", "score"}}]}}. "file" is the name the version was sent under. It shows what real
+   submissions earned, so you can test guesses at the scoring rule against it.
+-The next session sees the last {PROBE_CHARS} characters it prints. Use it to test rival hypotheses on all practice
+-puzzles, to compare with the known answers, or to compare methods and settings. Print compactly, the most telling
+-results last. The time the solver takes is measured anyway.
++The next session sees the last {PROBE_CHARS} characters it prints. It is the only way to compute anything before the
++solver is final, so nearly always send one. Good uses:
++- Test each rule you are not sure of, and its rivals, on all practice puzzles. Print how many agree with each, and
++  the smallest counterexamples in enough detail to find the true rule.
++- Write down your guess at the scoring rule as code and check it against attempts.json. If it holds, use it to
++  compare methods and settings on the hard puzzles, which costs no try-outs. Use both cores for that, and keep to the
++  time a real solver has: at 1.5 seconds each, that makes about 100 runs in all, so choose the puzzles well.
++- Look for patterns in the answers that the description does not mention.
++Print compactly, the most telling results last, and guard the parts from each other with try/except so that one bug
++does not cost the rest. What was printed before the time ran out is kept. The time the solver takes is measured anyway.
+ Send it in addition to a complete solver, not instead of one.
+ """
+ 
+@@ -98,7 +107,7 @@
+ 
+ This is the last session, so send a finished solver and no {PROBE}. If you have a promising but risky change, put the
+ safe version in solve.py and the risky one in {ALTS[0]}: both are scored if try-outs are left, and the better one is
+-final.
++final. Nobody repairs a mistake after this, so read your code once more before you send it.
+ """
+ 
+ FIRST = """
+@@ -141,7 +150,7 @@
+ # ---------------------------------------------------------------- building a solver
+ 
+ def improve(files, world, practice, api):
+-    state = {"best": None, "attempts": [], "session": 0}
++    state = {"best": None, "attempts": [], "session": 0, "own": 0.0}
+     try:
+         search(files, world, practice, api, state)
+     except Exception as exc:  # whatever happens, hand over the best solver so far
+@@ -159,8 +168,15 @@
+         state["session"] += 1
+         best = state["best"]
+         if best and "measured" not in best:
+-            best["measured"] = measure(best["files"], tested)
+-        standing = describe(state, tested, shown) if best else FIRST
++            best["measured"] = measure(best["files"], tested, state)
++        standing = FIRST
++        if best:
++            try:
++                standing = describe(state, tested, shown)
++            except Exception as exc:  # a poorer request is better than none
++                print(f"the evidence could not be described: {exc!r}")
++                standing = (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1. Write a better version. "
++                            f"The draft:\n{show(best['files'])}\nIts notes:\n{best['notes']}")
+         reply = api.ask(request + ("" if final else PROBING) + standing + note + (LAST if final else ""))
+         try:
+             note = take_reply(reply, best["files"] if best else files, practice, tested, api, state)
+@@ -241,6 +257,18 @@
+ 
+ # ---------------------------------------------------------------- running things here
+ 
++def run_own(folder, name, seconds, state):
++    """Run a script within what is left of the improver's own time. Returns like run_script."""
++    seconds = int(min(seconds, OWN_SECONDS - state["own"]))
++    if seconds < 5:
++        return False, "(not run: the improver has no time left)"
++    start = time.monotonic()
++    try:
++        return run_script(folder, name, seconds)
++    finally:
++        state["own"] += time.monotonic() - start
++
++
+ def run_probe(files, probe, practice, state):
+     folder = tempfile.mkdtemp(prefix="probe_")
+     try:
+@@ -251,7 +279,7 @@
+                    "results": a["report"]["results"]} for a in state["attempts"]]
+         with open(os.path.join(folder, "attempts.json"), "w", encoding="utf-8") as f:
+             json.dump(scored, f, default=str)
+-        return run_script(folder, PROBE, PROBE_SECONDS)[1][-PROBE_CHARS:]
++        return run_own(folder, PROBE, PROBE_SECONDS, state)[1][-PROBE_CHARS:]
+     except Exception as exc:
+         return f"the probe could not be run: {exc!r}"
+     finally:
+@@ -307,7 +335,7 @@
+ '''
+ 
+ 
+-def measure(files, tested):
++def measure(files, tested, state):
+     """Run a solver here on every tested puzzle. Returns {id: (processor seconds or None, error)}, maybe not all."""
+     folder = tempfile.mkdtemp(prefix="measure_")
+     measured = {}
+@@ -315,7 +343,7 @@
+         write_files(folder, {**files, "measure_main.py": MEASURE})
+         with open(os.path.join(folder, "measure_puzzles.json"), "w", encoding="utf-8") as f:
+             json.dump([p["puzzle"] for p in tested], f)
+-        run_script(folder, "measure_main.py", MEASURE_SECONDS)
++        run_own(folder, "measure_main.py", MEASURE_SECONDS, state)
+         with open(os.path.join(folder, "measured.txt"), encoding="utf-8") as f:
+             for line in f:
+                 n, seconds, error = json.loads(line)
+@@ -345,7 +373,8 @@
+     """Run a script in its folder. Returns (it ended well, the end of its output)."""
+     path = os.path.join(folder, "output.txt")
+     with open(path, "wb") as out:
+-        proc = subprocess.Popen([sys.executable, name], cwd=folder, stdin=subprocess.DEVNULL, stdout=out,
++        # unbuffered, so that a script stopped by the clock does not lose what it printed
++        proc = subprocess.Popen([sys.executable, "-u", name], cwd=folder, stdin=subprocess.DEVNULL, stdout=out,
+                                 stderr=subprocess.STDOUT, start_new_session=True,
+                                 preexec_fn=set_limits if resource else None)
+         try:
+@@ -414,7 +443,8 @@
+         parts.append(f"The {PROBE} of that session printed:\n{best['probe']}")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in best["scores"].items()}))
+     parts += timing(best.get("measured") or {})
+-    parts += failures(best, tested, shown)
++    parts += scoring_facts(state, tested)
++    parts += failures(state, tested, shown)
+     parts += others(state, tested)
+     if best["score"] > 0.999:
+         parts.append("\nIt solves all practice puzzles. Look for what could go wrong on new ones: rules guessed from "
+@@ -445,7 +475,46 @@
+     return [text]
+ 
+ 
+-def failures(best, tested, shown):
++def plain(value):
++    """A text that is the same for equal answers."""
++    try:
++        return json.dumps(value, sort_keys=True)
++    except (TypeError, ValueError):
++        return json.dumps(value, default=str, skipkeys=True)
++
++
++def scoring_facts(state, tested):
++    """What all submissions so far say about the scoring rule."""
++    answers = {p["id"]: p["answer"] for p in tested}
++    same, other = [], {}
++    for a in state["attempts"]:
++        for r in a["report"]["results"]:
++            if r["id"] not in answers or r.get("submitted") is None:
++                continue
++            said, score = plain(r["submitted"]), r.get("score") or 0
++            if said == plain(answers[r["id"]]):
++                same.append(score)
++            else:
++                other[r["id"], said] = score
++    if not same and not other:
++        return []
++    text = "How submissions of all versions so far were scored:"
++    if same:
++        text += f" {len(same)} equal to the example answer earned {sum(same) / len(same):.2f} on average."
++    if other:
++        full = [k for k, s in other.items() if s > 0.999]
++        zero = [k for k, s in other.items() if s < 0.001]
++        text += (f" Of {len(other)} distinct ones that differ from it, {len(full)} earned full points, "
++                 f"{len(other) - len(full) - len(zero)} a part and {len(zero)} nothing.")
++        if full:
++            i, said = min(full, key=lambda k: len(k[1]))
++            text += (f" So the example answer is not always the only good one: for {i}, this earned full points: "
++                     f"{clip(said, 1000)}")
++    return [text]
++
++
++def failures(state, tested, shown):
++    best = state["best"]
+     submitted = {r["id"]: r.get("submitted") for r in best["report"]["results"]}
+     measured = best.get("measured") or {}
+     levels = {}
+@@ -465,10 +534,16 @@
+             head = show_puzzle(p, n)
+         seconds, error = measured.get(p["id"], (None, ""))
+         took = f" after {seconds:.2f} s" if seconds is not None else ""
+-        block = (f"{head}\nscore {best['scores'].get(p['id'], 0):.2f}, the draft said{took}: "
++        score = best["scores"].get(p["id"], 0)
++        block = (f"{head}\nscore {score:.2f}, the draft said{took}: "
+                  f"{clip(json.dumps(submitted.get(p['id']), default=str), 3000)}")
+         if error:
+             block += f"\nerror: {error.strip()[-300:]}"
++        rival = max(state["attempts"], key=lambda a: a["scores"].get(p["id"], 0))
++        if rival["scores"].get(p["id"], 0) > score + 0.005:
++            said = next((r.get("submitted") for r in rival["report"]["results"] if r["id"] == p["id"]), None)
++            block += (f"\nanother version ({origin(rival)}) scored {rival['scores'][p['id']]:.2f} with: "
++                      f"{clip(json.dumps(said, default=str), 1500)}")
+         if used and used + len(block) > FAILED_CHARS:
+             continue
+         parts.append(block)
+@@ -572,7 +647,7 @@
+         ids = list(ids)[:self.trials_left]
+         self.trials_left -= len(ids)
+         self.runs += 1
+-        results = [{"id": i, "submitted": None if n % 3 else [n], "score": (n + self.runs) % 3 / 2}
++        results = [{"id": i, "submitted": None if n % 3 else [n + n % 2], "score": (n + self.runs) % 3 / 2}
+                    for n, i in enumerate(ids)]
+         return {"results": results, "error": "ValueError: x" if self.runs % 2 else None, "log": "text"}
+ 
+@@ -597,6 +672,9 @@
+     assert isinstance(made, dict) and "improve.py" in made, "rewrite() returned no improve.py"
+ '''
+ 
++# improve() survives these and prints them, but in a dry run they mean a bug
++SURVIVED = ("could not be described", "a reply could not be used", "improve() stopped early")
++
+ 
+ def check_improver(files):
+     """Run a candidate improver against a fake api. Returns the problem or None."""
+@@ -610,6 +688,8 @@
+     try:
+         write_files(folder, {**files, "dry_run.py": DRY_RUN})
+         good, output = run_script(folder, "dry_run.py", 150)
++        if any(text in output for text in SURVIVED):
++            good = False
+         return None if good else "a dry run with a fake api failed:\n" + output[-4000:]
+     except Exception as exc:
+         return f"the dry run could not be made: {exc!r}"

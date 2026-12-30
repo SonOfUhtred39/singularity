@@ -1,0 +1,156 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -1,8 +1,9 @@
+ """An improver of programs.
+ 
+-improve() builds a solver for a world: two independent drafts, then refinements of the best one, each informed by
+-scores, failures, local timings and tracebacks, earlier attempts and the output of an optional probe script that the
+-model writes for itself. A reply may also carry alternative settings files; spare try-outs decide between them.
++improve() builds a solver for a world: a first draft (two if there are many calls), then as many refinements as the
++calls allow, each informed by scores, failures, local timings and tracebacks, earlier attempts and the output of an
++optional probe script that the model writes for itself. Feedback seems worth more than a second blind draft.
++A reply may also carry alternative settings files; spare try-outs decide between them.
+ rewrite() writes the next improver, and accepts only versions that survive a rehearsal with a fake api.
+ """
+ 
+@@ -20,13 +21,14 @@
+ 
+ SHOWN = 30  # at most this many practice puzzles printed in the request
+ SHOWN_CHARS = 60000  # and at most about this many characters of them
+-FAILED = 10  # failed ones detailed with the best draft
+-FAILED_CHARS = 30000
+-OTHER_CHARS = 40000  # largest second draft printed for its ideas
+-PROBE_SECONDS = 60
+-PROBE_CHARS = 8000
++FAILED = 12  # failed ones detailed with the best draft
++FAILED_CHARS = 36000
++OTHER_CHARS = 40000  # largest second draft, or unusable reply, printed for its ideas
++PROBE_SECONDS = 90
++PROBE_CHARS = 12000
+ LOCAL_PUZZLES = 40  # at most this many puzzles run locally per draft, for timings and tracebacks
+ LOCAL_SECONDS = 400  # no new local work after this much of it, out of the 10 minutes there are
++MANY_CALLS = 6  # from this many calls on, the first round has two independent drafts
+ REHEARSING = "IMPROVER_REHEARSAL"  # set in the environment during a rehearsal, where errors must not be hidden
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+@@ -53,6 +55,7 @@
+ - First work out the exact rules. The description may be incomplete or leave details open: check your reading
+   by hand against several practice answers, and let the answers decide where they disagree with it.
+ - Only new puzzles count. Never store practice answers or tune to single puzzles; find the general rule.
++- Once the rules are clear, the method must be strong and fast enough for the hardest level.
+ - Prefer an exact method. Where it may be too slow, search with a deadline around 1.5 seconds, always holding
+   the best valid answer so far, and return that. Catch exceptions and return a well-formed fallback answer.
+ - If the program can check its own answer against the rules, let it do so before returning.
+@@ -73,16 +76,25 @@
+ PROBE = f"""
+ You may also add a file named probe.py. It is not part of the solver, and does not replace it: always send the
+ solver too. It is run once, in a folder with your solver files and practice.json (the list of ALL practice
+-puzzles, each {{"id", "puzzle", "answer"}}), for at most {PROBE_SECONDS} seconds, and what it prints (up to {PROBE_CHARS}
+-characters) is shown in the next request, to whoever improves this solver. Use it to test guesses about the
+-rules on all the data, to compare variants, or to find where predicted and given answers first differ. Timings and
+-tracebacks of the solver are collected anyway. Print short, labelled findings, the most important first.
++puzzles, each {{"id", "puzzle", "answer"}}), for at most {PROBE_SECONDS} seconds on 2 cores, and what it prints (up to
++{PROBE_CHARS} characters) is shown in the next request, to whoever improves this solver. There are very few rounds, so
++a good probe is worth much: use it to test every guess about the rules on all the data, to compare several
++readings of a doubtful rule by how many answers each explains, or to find where predicted and given answers first
++differ. Timings and tracebacks of the solver are collected anyway. Print short, labelled findings that can be
++understood without the source of the probe, the most important first, and guard each test with its own try/except.
++Beware: a solver whose deadline uses time.process_time() finds it already past when called repeatedly in one process.
++To run it on many puzzles, use multiprocessing.Pool(2, maxtasksperchild=1) with chunksize=1.
+ """
+ 
+ ANGLES = [
++    "",
+     "\n\nPut most of your effort into getting every rule exactly right, including those only the examples reveal.",
+-    "\n\nPut most of your effort into a method strong and fast enough for the hardest level, once the rules are clear.",
+ ]
++
++STALLED = """
++
++The last attempt brought no gain over the best draft. Do not repeat its idea. Question what all attempts so far have
++taken for granted: a reading of the rules, the aim of the search, the answer format, or the whole method."""
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -140,17 +152,18 @@
+     request = build_request(files, world, practice, shown)
+     note = ""
+ 
+-    # First round: independent drafts. Each may bring one alternative if the try-outs suffice for it.
+-    angles = ANGLES[:max(1, api.calls_left - 1)]
++    # First round: a draft, or independent ones if there are calls enough to refine the best of them well.
++    angles = ANGLES if api.calls_left >= MANY_CALLS else ANGLES[:1]
+     spare = api.trials_left // size - api.calls_left
+-    extra = 1 if spare >= len(angles) else 0
+-    opening = request + (VARIANTS % extra if extra else "") + (PROBE if api.calls_left > 2 else "")
++    extra = max(0, min(2, spare // len(angles)))
++    opening = request + (VARIANTS % extra if extra else "") + (PROBE if api.calls_left > len(angles) else "")
+     replies = api.ask_many([opening + angle for angle in angles]) or []
+     for n, reply in enumerate(replies):
+         waiting = len(replies) - n - 1
+         note = take(reply, files, tested, practice, api, attempts, extra, waiting) or note
+ 
+     # Then refinements of the best draft.
++    stalled = False
+     while api.calls_left > 0 and api.trials_left >= size:
+         best = best_of(attempts)
+         if best and best["score"] > 0.9999:
+@@ -160,9 +173,13 @@
+         if best:
+             prompt += describe(best, attempts, tested, shown_ids)
+         prompt += note
++        if stalled:
++            prompt += STALLED
+         if api.calls_left == 1:
+             prompt += "\n\nThis is the last round: nobody will correct your version, so check it with care."
++        count = len(attempts)
+         note = take(api.ask(prompt), best["files"] if best else files, tested, practice, api, attempts, extra, 0)
++        stalled = bool(best) and len(attempts) > count and best_of(attempts) is best
+ 
+ 
+ def take(reply, base, tested, practice, api, attempts, extra, waiting):
+@@ -179,9 +196,12 @@
+     draft = {**base, **changed}
+     problem = check(changed, r"[A-Za-z0-9_]+\.py", draft)
+     if problem:
+-        note = f"\n\nAn earlier reply was unusable: {problem}"
+-        if changed and not attempts and sum(map(len, changed.values())) < OTHER_CHARS:
+-            note += "\nIts files were:\n" + show(changed)
++        note = f"\n\nAn earlier reply was unusable, so it was never tried out: {problem}"
++        if changed and sum(map(len, changed.values())) < OTHER_CHARS:
++            note += "\nIts files are below. If their ideas are good, use them without the mistake:\n" + show(changed)
++        if probe and api.calls_left > 0:  # its findings may still be of use
++            note += "\nThe output of its probe, run with the files it was meant to change:\n"
++            note += run_probe(base, probe, practice)
+         return note
+     if api.trials_left < len(tested):
+         return ""
+@@ -303,9 +323,9 @@
+         trouble = best["local"].get(p["id"], ("", ""))[1]
+         if trouble:
+             text += f"\nin a local run: {trouble}"
++        if used and used + len(text) > FAILED_CHARS:
++            continue  # a smaller one may still fit
+         used += len(text)
+-        if used > FAILED_CHARS and used > len(text):
+-            break
+         parts.append(text)
+ 
+     others = [(n, a) for n, a in enumerate(attempts, 1) if a is not best]
+@@ -338,10 +358,12 @@
+ 
+     parts.append(
+         "\nWrite a better version of the best draft. First find out why it loses points: a misread rule, a wrong "
+-        "answer format, a bug, or too weak or slow a search. Work through a failed puzzle by hand to be sure, and use "
+-        "partial scores as clues to what is rewarded. Doubt the notes in the draft where the results speak against "
+-        "them. Fix the causes that will matter most on new puzzles, and keep what works. If its approach has reached "
+-        "its limit, replace it with a stronger one. Bring the notes in the docstring up to date.")
++        "answer format, a bug, or too weak or slow a search. Sort the failures by cause, work through a failed puzzle "
++        "of each kind by hand to be sure, and use partial scores as clues to what is rewarded. Doubt the notes in the "
++        "draft where the results speak against them. A new reading of a rule must also agree with the puzzles that are "
++        "already solved. Fix the causes that will matter most on new puzzles, think of cases that new puzzles may hold "
++        "and these do not, and keep what works. If its approach has reached its limit, replace it with a stronger one. "
++        "Bring the notes in the docstring up to date.")
+     return "\n".join(parts)
+ 
+ 

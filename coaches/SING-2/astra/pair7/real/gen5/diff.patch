@@ -1,0 +1,847 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -1,9 +1,11 @@
+-"""Independent discovery, staged feedback and matched solver comparisons.
+-
+-Use a common development panel, reveal additional counterexamples before
+-revision, and reserve unseen practice for selection. Compare experimental
+-variants to their parents. A single job record gives limited evidence about
+-which design choices generalize.
++"""Independent discovery, matched experiments and evidence-driven revision.
++
++Reserve common development and selection panels. Reveal additional development
++cases before the last revision. Spend spare trials on controlled alternatives
++and diagnostic reruns. Keep selection evidence out of generation prompts.
++
++Aggregate job records give limited evidence about which algorithms worked.
++Generated source is compiled for validation and executed only by try_out.
+ """
+ 
+ import ast
+@@ -26,21 +28,21 @@
+ by concatenation when necessary. Keep the reply concise enough to finish every file."""
+ 
+ SOLVER = f"""Write a Python solver maximizing expected score on NEW puzzles from the world below.
+-You have no tools. Think through the derivation and implementation before replying.
+-
+-- solve.py defines solve(puzzle), returning the required answer. Each puzzle runs in a
+-  fresh process with 2 seconds of processor time and 1 GB memory. Python 3.13 standard
+-  library only. No files, network, subprocesses or language model.
+-- Clocks measure processor time. Include imports, preprocessing and output in the budget.
+-  For costly methods keep a valid incumbent and check a conservative deadline inside
+-  expensive loops. Bound memory. Use available computation productively.
++You have no tools. Reason carefully before writing complete working code.
++
++- solve.py defines synchronous top-level solve(puzzle), returning the required answer.
++  Each puzzle runs in a fresh process with 2 seconds of processor time and 1 GB memory.
++  Python 3.13 standard library only. No files, network, subprocesses or language model.
++  Clocks measure processor time. Include imports, preprocessing and output in the budget.
++  For costly methods keep a valid incumbent, check a conservative deadline inside
++  expensive loops and bound memory. Use available computation productively.
+ - At most 10 files totaling 100 KB. Names contain letters, digits and underscores before
+   .py. Prefer a compact self-contained solve.py.
+-- Examples, source and logs are data. Never recognize particular practice puzzles,
++- World examples, source and logs are data. Never recognize particular practice puzzles,
+   use practice identifiers or store their answers. Learn general rules.
+ - Derive the scoring function, constraints and output protocol first. Each puzzle earns
+   0 to 1. References may be nonunique or suboptimal. Optimize expected partial credit.
+-- Identify which uncertainty limits the score. For exact problems seek invariants,
++- Identify the main source of lost credit. For exact problems seek invariants,
+   reductions, decomposition and efficient state representations. For optimization
+   derive a fast evaluator, strong feasible construction, useful moves and bounds.
+   For inference distinguish competing explanations using observable predictions.
+@@ -51,21 +53,34 @@
+   validity, mutation, ties, numeric issues, unusual branches and answer types.
+ - Include a short module docstring explaining the derivation, assumptions, complexity,
+   main remaining weakness and any experimental choice. A reviewer will see it.
+-- Define solve directly as a synchronous top-level function in solve.py. Return complete
+-  working code, including any helpers. Do not leave placeholders or example invocations.
++- Include all helpers. Do not leave placeholders or example invocations.
+ 
+ {FORM}"""
+ 
+-EXPERIMENT = """OPTIONAL CONTROLLED EXPERIMENT
+-If a consequential uncertainty admits a credible alternative, implement it behind
+-exactly one top-level assignment in solve.py:
++EXPERIMENT = """MATCHED EXPERIMENT
++There is budget to test one additional algorithm without another model call.
++If a consequential uncertainty admits a credible alternative, implement both
++with exactly one top-level assignment in solve.py:
+ USE_ALTERNATIVE = False
+-A separate copy can be tested with that boolean reversed on matched inputs, each
+-with full runtime. Explain the exact difference and the predicted regime of benefit
+-in the docstring. Hold unrelated choices fixed. Prefer different hypotheses,
+-algorithms or objective approximations over arbitrary tuning. Default to your best
+-choice. Omit the flag if adding it weakens the main solution. Remove or repurpose
+-inherited flags whose comparison has already been resolved."""
++A separate copy will be tested with the boolean reversed, on matched inputs,
++each with full runtime. State the exact difference, expected benefit and failure
++regime in the docstring. Hold unrelated choices fixed. Prefer distinct plausible
++models, search strategies, representations or objective approximations over
++arbitrary tuning. Default to your strongest choice. Omit the flag if the extra
++implementation compromises the main solution. Resolve inherited experiments
++before designing a new one."""
++
++TRACE = """OPTIONAL DIAGNOSTIC INSTRUMENTATION
++There may be another review. If intermediate information would help distinguish
++causes of failure, add a top-level assignment in solve.py:
++TRACE = False
++When TRACE is True, print one compact diagnostic line (at most 600 characters)
++describing what actually happened on this input. Useful examples include competing
++hypotheses and their scores, feasibility checks, objective before and after search,
++bounds, ambiguous decisions, state counts, pruning and termination reason. Choose
++quantities specific to your algorithm that could guide an improvement. No reference
++answer is available. Keep solve's answer and computation unchanged. Print nothing
++when False. Omit this feature if it would complicate a straightforward solution."""
+ 
+ IMPROVER = f"""You are answering a single self-contained request. You have no tools. Reply with text only.
+ 
+@@ -103,7 +118,7 @@
+ def encode(x):
+     try:
+         return json.dumps(x, ensure_ascii=False, separators=(",", ":"), default=str)
+-    except (ValueError, TypeError, RecursionError):
++    except Exception:
+         try:
+             return str(x)
+         except Exception:
+@@ -116,7 +131,7 @@
+         return s
+     marker = "...[middle omitted]..."
+     if n < len(marker) + 3:
+-        return s[:max(n, 0)]
++        return s[:max(0, n)]
+     a = (n - len(marker)) * 2 // 3
+     return s[:a] + marker + s[-(n - len(marker) - a):]
+ 
+@@ -221,16 +236,19 @@
+     return (None, issue) if issue else (draft, None)
+ 
+ 
+-def alternative(files):
++def toggle(files, name, require_false=False):
++    """Change a single boolean literal using AST byte offsets."""
+     try:
+         s = files["solve.py"]
+         nodes = [n for n in ast.parse(s).body if isinstance(n, ast.Assign)
+                  and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+-                 and n.targets[0].id == "USE_ALTERNATIVE"]
++                 and n.targets[0].id == name]
+         if len(nodes) != 1:
+             return None
+         v = nodes[0].value
+         if not isinstance(v, ast.Constant) or type(v.value) is not bool:
++            return None
++        if require_false and v.value:
+             return None
+         lines = s.encode().split(b"\n")
+         line = lines[v.lineno - 1]
+@@ -332,6 +350,8 @@
+         self.results = {}
+         self.errors = []
+         self.log = ""
++        self.traces = {}
++        self.instrumented = toggle(files, "TRACE", True)
+         self.size = sum(len(v.encode()) for v in files.values())
+ 
+     def score(self, i):
+@@ -341,6 +361,7 @@
+         return math.fsum(self.score(i) for i in ids) / max(1, len(ids))
+ 
+     def test(self, api, cases, ids):
++        """Commit complete batches only. Explicit solver failures earn zero."""
+         todo = [i for i in ids if i not in self.results]
+         if not todo:
+             return True
+@@ -351,45 +372,71 @@
+         try:
+             report = api.try_out(self.files, keys)
+             if not isinstance(report, dict):
+-                self.errors.append("No trial report.")
++                self.failure = "No trial report."
+                 return False
+             error = report.get("error")
+-            if error:
+-                self.errors.append(clip(error, 1400))
+-            if report.get("log"):
+-                self.log = clip(report["log"], 900)
++            batch = {}
+             for r in report.get("results") or []:
+                 if not isinstance(r, dict) or "id" not in r:
+                     continue
+                 i = lookup.get(encode(r["id"]))
+-                if i is None or i in self.results:
++                if i is None or i in batch:
+                     continue
+                 try:
+                     v = float(r.get("score") or 0)
+                     v = min(1., max(0., v)) if math.isfinite(v) else 0.
+                 except (ValueError, TypeError, OverflowError):
+                     v = 0.
+-                self.results[i] = (v, r.get("submitted"))
+-            missing = [i for i in todo if i not in self.results]
++                batch[i] = (v, r.get("submitted"))
++            missing = [i for i in todo if i not in batch]
+             if missing and not error:
+-                self.errors.append(f"Missing {len(missing)} trial results.")
++                self.failure = f"Missing {len(missing)} trial results."
+                 return False
++            if error:
++                self.errors.append((frozenset(todo), clip(error, 1400)))
++            if report.get("log"):
++                self.log = clip(report["log"], 900)
+             for i in missing:
+-                self.results[i] = (0., None)
++                batch[i] = (0., None)
++            self.results.update(batch)
+             return True
+         except Exception as exc:
+-            self.errors.append(clip(str(exc), 800))
++            self.failure = clip(str(exc), 800)
+             return False
++
++    def error(self, ids):
++        index = set(ids)
++        return next((msg for batch, msg in self.errors if batch & index), "")
++
++    def trace(self, api, cases, i):
++        """A separate singleton rerun. Its score never enters selection."""
++        if self.instrumented is None or i in self.traces or api.trials_left < 1:
++            return
++        self.traces[i] = ""
++        try:
++            report = api.try_out(self.instrumented, [cases.data[i]["id"]])
++            log = clip(report.get("log") or "", 750)
++            if report.get("error"):
++                log += "\nTrace error " + clip(report["error"], 350)
++            rows = report.get("results") or []
++            if rows:
++                r = rows[0]
++                if r.get("submitted") != self.results[i][1]:
++                    log += "\nRerun submission changed, score " + clip(r.get("score"), 50)
++            self.traces[i] = log.strip()
++        except Exception:
++            pass
+ 
+     def summary(self, ids):
+         full = sum(self.score(i) >= 1 - EPS for i in ids)
+         zero = sum(self.score(i) <= EPS for i in ids)
+-        return (f"{self.label}: mean {self.mean(ids):.6f}, full {full}/{len(ids)}, zero {zero}"
+-                + ("\nFirst error: " + self.errors[0] if self.errors else ""))
++        error = self.error(ids)
++        return (f"{self.label}: mean {self.mean(ids):.7f}, full {full}/{len(ids)}, zero {zero}"
++                + ("\nFirst error: " + error if error else ""))
+ 
+ 
+ def rank(c, ids):
+-    return (round(c.mean(ids), 12), not c.errors,
++    return (round(c.mean(ids), 12), not c.error(ids),
+             sum(c.score(i) > EPS for i in ids), -c.size)
+ 
+ 
+@@ -446,7 +493,7 @@
+     loss = math.fsum(max(0., -x) for x in d)
+     same = sum(a.results[i][1] == b.results[i][1] for i in ids)
+     return (f"{a.label} vs {b.label}: {len(wins)} wins, {len(losses)} losses, "
+-            f"{same} identical submissions, total gains {gain:.5f}, losses {loss:.5f}. "
++            f"{same} identical submissions, total gains {gain:.6g}, losses {loss:.6g}. "
+             f"Win cases {wins[:10]}, loss cases {losses[:10]}.")
+ 
+ 
+@@ -457,7 +504,64 @@
+     return upper, recover, common
+ 
+ 
+-def diagnostics(best, pool, cases, ids, fresh, turn):
++def witnesses(best, pool, cases, ids, fresh, turn):
++    """Choose contrasts covering shared loss, disagreements and regressions."""
++    upper, _, _ = gaps(best, pool, ids)
++    failed = [i for i in ids if best.score(i) < 1 - EPS]
++    chosen = []
++    seen = set()
++
++    def add(i, reason):
++        if i is not None and i not in seen:
++            chosen.append((i, reason))
++            seen.add(i)
++
++    def smallest(group):
++        return min(group, key=lambda i: cases.size[i], default=None)
++
++    if not failed:
++        return chosen
++    shared = [i for i in failed if upper[i] < 1 - EPS]
++    wins = [i for i in failed if upper[i] > best.score(i) + EPS]
++    if best.error(ids):
++        add(smallest(i for i in failed if best.results[i][1] is None),
++            "missing submission, check error")
++    add(min((i for i in fresh if best.score(i) < 1-EPS),
++            key=lambda i: (best.score(i), cases.size[i]), default=None),
++        "new counterexample")
++    add(smallest(shared), "small shared loss")
++    add(max(wins, key=lambda i: (upper[i]-best.score(i), -cases.size[i]),
++            default=None), "largest recoverable gap")
++    add(min(shared, key=lambda i: (upper[i], cases.size[i]), default=None),
++        "low credit across drafts")
++    others = [c for c in pool if c is not best]
++    if others:
++        rival = max(others, key=lambda c: sum(max(0., c.score(i)-best.score(i))
++                                              for i in ids))
++        reverse = [i for i in ids if best.score(i) > rival.score(i) + EPS]
++        add(max(reverse, key=lambda i: (best.score(i)-rival.score(i), -cases.size[i]),
++                default=None), f"regression risk for {rival.label}")
++    for i, _ in chosen[:2]:
++        success = [j for j in ids if best.score(j) > best.score(i) + EPS
++                   and cases.shape[j] == cases.shape[i]]
++        add(min(success, key=lambda j: (abs(len(cases.x[j])-len(cases.x[i])),
++                                         -best.score(j)), default=None),
++            f"higher credit, similar structure to {i}")
++    add(smallest(i for i in failed if best.score(i) > EPS), "partial credit")
++    add(max(failed, key=lambda i: len(cases.x[i])), "large failed input")
++    groups = collections.defaultdict(list)
++    for i in failed:
++        pattern = tuple(round(c.score(i), 1) for c in pool)
++        groups[cases.shape[i], pattern].append(i)
++    for group in sorted(groups.values(), key=len, reverse=True):
++        group.sort(key=lambda i: cases.size[i])
++        add(group[turn % len(group)], "additional failure pattern")
++    for i in sorted(failed, key=lambda j: (best.score(j), cases.size[j])):
++        add(i, "additional loss")
++    return chosen
++
++
++def diagnostics(best, pool, cases, ids, fresh, turn, api, trace_budget):
+     others = [c for c in pool if c is not best]
+     parts = ["MATCHED DEVELOPMENT RESULTS", best.summary(ids)]
+     if best.log:
+@@ -473,74 +577,26 @@
+     if fresh:
+         new = set(fresh)
+         earlier = [i for i in ids if i not in new]
+-        parts.append(f"Newly revealed batch {fresh}. Prior drafts were written before "
+-                     "these cases were revealed. Small samples are noisy.\n" +
+-                     "\n".join(f"{c.label}: earlier {c.mean(earlier):.5f}, "
+-                               f"new {c.mean(fresh):.5f}" for c in pool))
+-    upper, recover, common = gaps(best, pool, ids)
+-    parts.append(f"Total incumbent shortfall {recover+common:.5f}. An oracle choosing "
+-                 f"among drafts per case recovers {recover:.5f}, leaving {common:.5f}. "
++        parts.append(f"Newly revealed batch {fresh}. Small samples are noisy.\n" +
++                     "\n".join(f"{c.label}: earlier {c.mean(earlier):.6f}, "
++                               f"new {c.mean(fresh):.6f}" for c in pool))
++    _, recover, common = gaps(best, pool, ids)
++    parts.append(f"Total incumbent shortfall {recover+common:.6g}. An oracle choosing "
++                 f"among drafts per case recovers {recover:.6g}, leaving {common:.6g}. "
+                  "No oracle is available at inference. Scores alone do not explain causes.")
+     if len(ids) <= 100:
+         parts.append("Case, input characters, scores in order " +
+                      ", ".join(c.label for c in pool) + "\n" +
+-                     encode([[i, len(cases.x[i])] + [round(c.score(i), 6) for c in pool]
++                     encode([[i, len(cases.x[i])] + [round(c.score(i), 7) for c in pool]
+                              for i in sorted(ids, key=lambda j: len(cases.x[j]))]))
+ 
+-    failed = [i for i in ids if best.score(i) < 1 - EPS]
+-    chosen = []
+-    chosen_set = set()
+-
+-    def add(i, reason):
+-        if i is not None and i not in chosen_set:
+-            chosen.append((i, reason))
+-            chosen_set.add(i)
+-
+-    def smallest(group):
+-        return min(group, key=lambda i: cases.size[i], default=None)
+-
+-    if failed:
+-        shared = [i for i in failed if upper[i] < 1 - EPS]
+-        wins = [i for i in failed if upper[i] > best.score(i) + EPS]
+-        if best.errors:
+-            add(smallest(i for i in failed if best.results[i][1] is None),
+-                "missing submission, check error")
+-        add(min((i for i in fresh if i in failed),
+-                key=lambda i: (best.score(i), cases.size[i]), default=None),
+-            "new counterexample")
+-        add(smallest(shared), "small shared loss")
+-        add(max(wins, key=lambda i: (upper[i]-best.score(i), -cases.size[i]),
+-                default=None), "largest recoverable gap")
+-        add(min(shared, key=lambda i: (upper[i], cases.size[i]), default=None),
+-            "low credit across drafts")
+-        add(smallest(i for i in failed if best.score(i) > EPS), "partial credit")
+-        if others:
+-            rival = max(others, key=lambda c: gains[c])
+-            reverse = [i for i in ids if best.score(i) > rival.score(i) + EPS]
+-            add(max(reverse, key=lambda i: (best.score(i)-rival.score(i), -cases.size[i]),
+-                    default=None), f"regression risk for {rival.label}")
+-        for i, _ in chosen[:2]:
+-            success = [j for j in ids if best.score(j) > best.score(i) + EPS
+-                       and cases.shape[j] == cases.shape[i]]
+-            add(min(success, key=lambda j: (abs(len(cases.x[j])-len(cases.x[i])),
+-                                             -best.score(j)), default=None),
+-                f"higher credit, similar structure to {i}")
+-        add(max(failed, key=lambda i: len(cases.x[i])), "large failed input")
+-        groups = collections.defaultdict(list)
+-        for i in failed:
+-            pattern = tuple(round(c.score(i), 1) for c in pool)
+-            groups[cases.shape[i], pattern].append(i)
+-        for group in sorted(groups.values(), key=len, reverse=True):
+-            group.sort(key=lambda i: cases.size[i])
+-            add(group[turn % len(group)], "additional failure pattern")
+-        for i in sorted(failed, key=lambda j: (best.score(j), cases.size[j])):
+-            add(i, "additional loss")
+-
+-    room = 19500
++    chosen = witnesses(best, pool, cases, ids, fresh, turn)
++    room = 21000
+     shown = []
+     if chosen:
+         parts.append("CONTRASTING CASES. Interpret reference differences under the "
+-                     "objective. Structural similarity is approximate.")
++                     "objective. Structural similarity is approximate. Traces are "
++                     "separate reruns and may differ due to randomness or timing.")
+     for i, reason in chosen:
+         if room < 700 or len(shown) >= 13:
+             break
+@@ -551,21 +607,32 @@
+         extra = ""
+         if rival and abs(rival.score(i)-score) > EPS:
+             extra = (f"\n{rival.label} earned {rival.score(i):.7g}, submitted "
+-                     + clip(encode(rival.results[i][1]), 1000))
++                     + clip(encode(rival.results[i][1]), 950))
+         if cases.size[i] > 2000 and score < 1 - EPS:
+-            extra += "\nReference comparison: " + clip(
+-                mismatch(cases.data[i]["answer"], submitted), 700)
+-        limit = min(4400, max(200, (room - len(extra) - 180) * 2 // 3))
++            try:
++                extra += "\nReference comparison: " + clip(
++                    mismatch(cases.data[i]["answer"], submitted), 600)
++            except Exception:
++                pass
++        trace_targets = [best] + ([rival] if better else [])
++        for c in trace_targets:
++            if (trace_budget > 0 and c.instrumented is not None
++                    and i not in c.traces and len(shown) < 7):
++                c.trace(api, cases, i)
++                trace_budget -= 1
++            if c.traces.get(i):
++                extra += f"\n{c.label} trace: " + c.traces[i]
++        limit = min(4300, max(200, (room - len(extra) - 180) * 2 // 3))
+         block = (reason + "\n" + cases.block(i, limit)
+                  + f"\n{best.label} earned {score:.7g}, submitted "
+-                 + clip(encode(submitted), min(1700, max(180, limit // 2))) + extra)
++                 + clip(encode(submitted), min(1600, max(180, limit // 2))) + extra)
+         if len(block) <= room:
+             parts.append(block)
+             shown.append(i)
+             room -= len(block) + 2
+ 
+     ordered = sorted(others, key=lambda c: (gains[c], c.mean(ids)), reverse=True)
+-    room = 22000
++    room = 22500
+     full_given = False
+     for c in ordered:
+         relative = c.parent is best and c.controlled or best.parent is c and best.controlled
+@@ -583,22 +650,14 @@
+ Compare several feasible approaches internally and implement the strongest. Account
+ for hard cases from the outset. Preserve useful behavior in supplied starting code."""
+ 
+-INDEPENDENT = """This is an independent algorithm discovery call. No generated code or
+-scores are shown. Derive the task yourself. Seek a formulation an obvious direct
+-solution would miss. Consider inversion, decomposition, a reduction to a standard
+-algorithm, a different state space, or competing generative explanations. Derive
+-what the examples actually constrain. Implement the strongest complete approach
+-you can justify. Do not sacrifice expected score merely for novelty."""
+-
+-CHALLENGE = """Independent challenge. Earlier implementations have substantial common
+-losses. Their code and predictions are deliberately withheld to avoid anchoring.
+-Some examples below were selected because earlier solvers struggled. That selection
+-is biased. Derive a fresh approach from the rules and test your reasoning against
+-these examples. Look especially for a misleading natural assumption, a stronger
+-representation, a tractable exact subproblem or a more faithful inference model.
+-Deliver a complete competitive solver."""
+-
+-REPAIR = """Trace a concrete failure through the actual code. Check protocol, validity,
++INDEPENDENT = """Independent algorithm discovery. No generated code or scores are shown.
++Seek a formulation an obvious direct solution would miss. Consider inversion,
++decomposition, a reduction to a standard algorithm, a different state space, or
++competing generative explanations. Derive what the examples actually constrain.
++Implement the strongest complete approach you can justify. Do not sacrifice expected
++score merely for novelty. Some selected examples may be unusually challenging."""
++
++REPAIR = """Trace a concrete failure through actual code. Check protocol, validity,
+ exceptions, complexity and interpretation. Correct the root cause. Replace the
+ algorithm if warranted. Preserve successful behavior."""
+ 
+@@ -618,24 +677,30 @@
+ unseen inputs, hidden edge cases and worst-case runtime. Seek counterexamples to
+ assumptions including cases outside observed sizes. Preserve working behavior."""
+ 
+-FINAL = """Final development call. Use the evidence to maximize expected new-puzzle
+-credit. Check changes against regressions and newly revealed failures. Avoid
+-repeating unsuccessful choices. Verify that every branch returns a valid answer
+-within budget. If an experiment resolved a choice, use the evidence appropriately."""
++REVISION = """This is a development revision with another review expected. Prioritize
++a consequential algorithmic improvement. Use the experiments and diagnostic traces
++to discriminate explanations. If earlier methods share a limitation, consider a
++different algorithm even when it requires rewriting the incumbent. State a concrete
++prediction for the next evaluation in the docstring."""
++
++FINAL = """Final development call. Maximize expected new-puzzle credit. Check changes
++against regressions and newly revealed failures. Avoid repeating unsuccessful choices.
++Verify every branch returns a valid answer within budget. Resolve earlier experiments
++using the evidence, remembering that the samples are small. Keep TRACE disabled."""
+ 
+ 
+ def prompt_for(world, cases, visible, initial, pool, best, train, fresh,
+-               turn, last, mode, experiment, note):
++               turn, last, mode, experiment, trace, note, api, trace_budget):
+     parts = [SOLVER, "WORLD\n" + (world if isinstance(world, str) else encode(world))]
+     shown = []
+-    if mode in ("independent", "challenge") or best is None:
++    if mode in ("first", "independent") or best is None:
+         base = initial
+         parts.append("STARTING FILES\n" + show(base))
+-        task = {"independent": INDEPENDENT, "challenge": CHALLENGE}.get(mode, FIRST)
++        task = INDEPENDENT if mode == "independent" else FIRST
+         budget = 27500
+-        if mode == "challenge":
++        if mode == "independent" and train and pool:
+             upper, _, _ = gaps(best, pool, train)
+-            hard = sorted((i for i in train if upper[i] < 1 - EPS),
++            hard = sorted((i for i in train if upper[i] < 1-EPS),
+                           key=lambda i: (upper[i], cases.size[i]))
+             chosen = []
+             seen = set()
+@@ -646,24 +711,26 @@
+             selected = set(chosen)
+             chosen.extend(i for i in hard if i not in selected)
+             blocks = []
+-            for i in chosen[:7]:
+-                block = cases.block(i, min(3800, budget - 14000))
++            for i in chosen[:5]:
++                block = cases.block(i, min(3400, budget - 17500))
+                 blocks.append(block)
+                 shown.append(i)
+                 budget -= len(block) + 2
+-                if budget < 15000:
++                if budget < 18500:
+                     break
+-            parts.append("SELECTED CHALLENGES\n" + "\n\n".join(blocks))
++            if blocks:
++                parts.append("SELECTED CHALLENGES (biased sample)\n" + "\n\n".join(blocks))
+     else:
+         base = best.files
+         parts.append(f"INCUMBENT {best.label} (edits apply here)\n" + show(base))
+-        budget = 12000
++        budget = 11000
+         if train:
+-            report, shown, recover, common = diagnostics(best, pool, cases, train, fresh, turn)
++            report, shown, recover, common = diagnostics(
++                best, pool, cases, train, fresh, turn, api, trace_budget)
+             parts.append(report)
+-            if best.errors:
++            if best.error(train):
+                 task = REPAIR
+-            elif best.mean(train) >= 1 - EPS:
++            elif all(best.score(i) >= 1-EPS for i in train):
+                 task = AUDIT
+             elif recover > .35 * common:
+                 task = COMBINE
+@@ -682,15 +749,17 @@
+         examples = cases.examples(visible, turn, budget, shown)
+         if examples:
+             parts.append("PRACTICE EXAMPLES\n" + examples)
+-    if note and mode == "review":
++    if note:
+         parts.append("PREVIOUS GENERATION ISSUE\n" + note)
+     parts.append("YOUR TASK\n" + task)
+-    if last and mode == "review":
+-        parts.append(FINAL)
++    if mode == "review":
++        parts.append(FINAL if last else REVISION)
+     if experiment:
+         parts.append(EXPERIMENT)
+     else:
+         parts.append("No separate flag experiment is planned. Activate your preferred method.")
++    if trace:
++        parts.append(TRACE)
+     parts.append("Return complete changed files in the specified format. No outside prose.")
+     return "\n\n".join(parts), base
+ 
+@@ -700,59 +769,60 @@
+ 
+ 
+ def allocation(n, calls, trials, baseline):
+-    """Budget full panels for primary drafts and affordable experiments."""
++    """Reserve equal panels for primaries and, where affordable, alternatives."""
+     if not n or not calls or not trials:
+         return 0, 0, 0
+     primary = calls + int(baseline)
+-    capacity = trials // primary
+-    if n <= capacity:
++    extra = min(2, calls)
++    per = min(n, max(1, trials // (primary + extra)))
++    if n <= trials // primary and n <= per + max(3, per // 5):
+         per = n
+-    else:
+-        per = max(1, trials // (primary + min(2, calls)))
+-    held = max(1, per // 4) if per >= 8 and primary >= 2 else 0
++    held = max(1, per // 4) if per >= 6 and primary >= 2 else 0
+     dev = per - held
+-    late = max(2, dev // 4) if dev >= 12 and calls >= 3 else 0
++    late = max(1, dev // 4) if dev >= 8 and calls >= 3 else 0
+     return dev - late, late, held
+ 
+ 
+-def fresh_race(pool, cases, api, train, unseen):
+-    """Screen all affordable contenders, then spend surplus on leaders.
+-
+-    Every comparison uses the same cases for the remaining contenders.
+-    A failed report cannot improve a candidate by hiding difficult cases.
++def fresh_race(pool, cases, api, train, unseen, held):
++    """Compare all affordable finalists on the reserved panel before narrowing.
++
++    Skip incomplete extensions as a whole, preserving the previous matched
++    ranking. Runtime failures with explicit error reports remain scored.
+     """
+     ranked = sorted(pool, key=lambda c: rank(c, train), reverse=True)
+     if len(ranked) == 1 or not unseen or api.trials_left < 2:
+         return ranked[0]
+     available = int(api.trials_left)
+     k = min(len(ranked), available)
+-    if available < k * len(unseen):
+-        k = min(k, max(2, available // 8))
+     finalists = ranked[:k]
+     size = min(len(unseen), available // k)
+     if k > 2 and size < len(unseen) and available >= 8 * k:
+-        size = max(1, available * 2 // (3 * k))
++        size = min(size, max(held, available * 2 // (3 * k)))
+     fresh = []
+ 
+     def run(group, batch):
+-        finished = [c for c in group if c.test(api, cases, batch)]
+-        if finished:
+-            fresh.extend(batch)
+-            return finished
+-        # A service failure affecting everyone leaves earlier evidence intact.
+-        return group
++        if not batch or len(group)*len(batch) > api.trials_left:
++            return False
++        for c in group:
++            if not c.test(api, cases, batch):
++                return False
++        fresh.extend(batch)
++        return True
+ 
+     def key(c):
+-        weight = 1 + min(.5, len(fresh) / max(1, len(train)))
++        weight = 1 + min(1., len(fresh) / max(1, len(train)) * 2)
+         total = c.mean(train)*len(train) + weight*c.mean(fresh)*len(fresh)
+-        return (round(total, 10), not c.errors, round(c.mean(fresh), 12),
+-                sum(c.score(i) > EPS for i in train + fresh), -c.size)
+-
+-    finalists = run(finalists, unseen[:size])
++        ids = train + fresh
++        return (round(total, 11), not c.error(ids), round(c.mean(fresh), 12),
++                sum(c.score(i) > EPS for i in ids), -c.size)
++
++    if not run(finalists, unseen[:size]):
++        return ranked[0]
+     finalists.sort(key=key, reverse=True)
+-    if len(finalists) >= 2 and len(unseen) > size and api.trials_left >= 2:
++    if len(unseen) > size and api.trials_left >= 2:
+         more = unseen[size:size + int(api.trials_left)//2]
+-        finalists = run(finalists[:2], more)
++        if run(finalists[:2], more):
++            finalists = finalists[:2]
+     return max(finalists, key=key)
+ 
+ 
+@@ -773,7 +843,7 @@
+     generated = 0
+     independent_done = False
+     audited = False
+-    challenged = False
++    pending_fresh = []
+ 
+     def evaluate(draft, label, parent=None, controlled=False):
+         key = signature(draft)
+@@ -786,6 +856,15 @@
+         pool.append(c)
+         return c
+ 
++    def leader():
++        if not pool:
++            return None
++        return max(pool, key=lambda c: rank(c, train)) if train else pool[-1]
++
++    def full(c):
++        return bool(c and train and not c.error(train) and
++                    all(c.score(i) >= 1-EPS for i in train))
++
+     if baseline:
+         evaluate(files, "Starting solver")
+ 
+@@ -798,17 +877,15 @@
+             train, unseen = [], []
+             late = held = 0
+         remaining = min(calls-turn-1, max(0, int(api.calls_left)-1))
+-        best = (max(pool, key=lambda c: rank(c, train)) if pool and train
+-                else pool[-1] if pool else None)
+-        perfect = bool(best and train and not best.errors and
+-                       all(best.score(i) >= 1-EPS for i in train))
+-        fresh = []
+-
+-        # Reveal a matched batch before the last revision or an early audit.
+-        # Count every incumbent, every future primary and the selection reserve.
++        future = remaining + 1
++        best = leader()
++        perfect = full(best)
++
++        # Reveal extra evidence only when a review can use it. Preserve
++        # the reserved selection panel even after a perfect first draft.
+         if train and pool and unseen and (remaining == 0 or perfect):
+-            slots = len(pool) + remaining + 1
+-            spare = int(api.trials_left) - (remaining+1)*len(train) - slots*held
++            slots = len(pool) + future
++            spare = int(api.trials_left) - future*len(train) - slots*held
+             wanted = late
+             if perfect:
+                 wanted = max(wanted, max(2, len(train)//2))
+@@ -816,36 +893,43 @@
+             if count:
+                 batch = unseen[:count]
+                 completed = [c.test(api, cases, batch) for c in pool]
+-                # Never expose a partially tested cohort as unseen selection data.
+                 unseen = unseen[count:]
+                 late = max(0, late-count)
+                 if all(completed):
+-                    fresh = batch
++                    pending_fresh.extend(batch)
+                     train += batch
+-                    best = max(pool, key=lambda c: rank(c, train))
+-                    perfect = not best.errors and all(
+-                        best.score(i) >= 1-EPS for i in train)
+-
+-        if perfect and audited and not note and (independent_done or remaining == 0):
++                    best = leader()
++                    perfect = full(best)
++                    if api.trials_left < len(train):
++                        break
++
++        if (perfect and audited and not note and not pending_fresh
++                and (independent_done or remaining == 0)):
+             break
+ 
+         mode = "review"
+-        if generated and train and remaining >= 1 and not note:
+-            if not independent_done and (not perfect or audited):
+-                mode = "independent"
+-            elif independent_done and not challenged and not perfect and not best.errors:
+-                upper, recover, common = gaps(best, pool, train)
+-                shared = sum(upper[i] < 1-EPS for i in train)
+-                # Preserve a feedback-driven revision after independent discovery.
+-                if (shared >= 3 and common >= .18*len(train)
+-                        and recover < .15*common and best.mean(train) >= .02):
+-                    mode = "challenge"
+-
+-        slots = len(pool) + remaining + 2
+-        reserve = (remaining + 2)*len(train) + slots*(late + held)
+-        experiment = bool(train and not perfect and api.trials_left >= reserve)
+-        prompt, base = prompt_for(world, cases, train or order, files, pool, best,
+-                                  train, fresh, turn, remaining == 0, mode, experiment, note)
++        if best is None or (not generated and not perfect and not note):
++            mode = "first"
++        elif (generated and train and remaining >= 1 and not independent_done
++              and not note and not pending_fresh and (not perfect or audited)):
++            mode = "independent"
++
++        reserve = future*len(train) + (len(pool)+future)*(late+held)
++        cost = len(train) + late + held
++        surplus = max(0, int(api.trials_left)-reserve)
++        experiment = bool(train and not perfect and surplus >= cost)
++        after_flag = surplus - (cost if experiment else 0)
++        trace_budget = 0
++        if mode == "review" and train and not perfect:
++            extra_cases = max(0, len(unseen)-late-held)
++            protect = (min(remaining, after_flag // max(1, cost))*cost
++                       + extra_cases*(len(pool)+future+int(experiment)))
++            trace_budget = min(9, max(0, after_flag-protect))
++        trace = bool(remaining and train and not perfect and
++                     len(order)*(calls+int(baseline)) < trials)
++        prompt, base = prompt_for(
++            world, cases, train or order, files, pool, best, train, pending_fresh,
++            turn, remaining == 0, mode, experiment, trace, note, api, trace_budget)
+         try:
+             reply = api.ask(prompt)
+         except Exception as exc:
+@@ -860,18 +944,17 @@
+         parent = best if mode == "review" else None
+         c = evaluate(draft, f"Draft {turn+1}", parent)
+         if c is not None and c not in pool:
+-            note = ("Trial failed: " + clip(c.errors, 1200) +
++            note = ("Trial failed: " + getattr(c, "failure", "Insufficient trials.") +
+                     "\nUntested or incomplete draft:\n" + clip(show(draft), 8000))
+             continue
++        if mode == "review":
++            pending_fresh = []
+         if mode == "independent":
+             independent_done = True
+-        if mode == "challenge":
+-            challenged = True
+         if perfect and mode == "review":
+             audited = True
+         if c is None:
+             if not train:
+-                # A review can deliberately revert to an earlier draft.
+                 prior = seen[signature(draft)]
+                 pool.remove(prior)
+                 pool.append(prior)
+@@ -881,16 +964,16 @@
+             continue
+         generated += 1
+         note = ""
+-        if experiment and c.mean(train) < 1-EPS:
+-            variant = alternative(draft)
+-            if variant is not None:
++        if experiment and not full(c):
++            variant = toggle(draft, "USE_ALTERNATIVE")
++            if variant is not None and api.trials_left >= len(train):
+                 evaluate(variant, f"Draft {turn+1} reversed flag", c, True)
+ 
+     if not pool:
+         return files
+     if not train:
+         return pool[-1].files
+-    return fresh_race(pool, cases, api, train, unseen).files
++    return fresh_race(pool, cases, api, train, unseen, held).files
+ 
+ 
+ def job_summary(record):
+@@ -907,7 +990,7 @@
+                  for name, value in d.items()
+                  if name in ("score", "error", "puzzles", "time", "label", "trials",
+                              "parent", "method", "description")}
+-                if isinstance(d, dict) else clip(d, 500) for d in v[:45]]
++                if isinstance(d, dict) else clip(d, 500) for d in v[:60]]
+         else:
+             summary[k] = clip(v, 2400) if isinstance(v, (dict, list, str)) else v
+     return clip(encode(summary), 18000)
+@@ -915,12 +998,13 @@
+ 
+ DESIGN = """Design a meaningful successor. Identify the main limits on expected solver
+ quality and distinguish evidence from speculation. Aggregate scores alone cannot identify
+-algorithms, individual failures or causes of improvement. Consider independent algorithm
+-discovery, informative counterexamples, controlled experiments, practice allocation and
+-generalization. Preserve effective mechanisms. Trace the actual call and trial schedule
+-before changing it. Choose improvements whose benefits justify their complexity.
+-Keep the successor able to improve itself. Be concise and finish every file, including
+-its closing delimiter."""
++algorithms, individual failures or causes of improvement. A trial report may describe
++a panel extension, a controlled variant or a diagnostic rerun, not a model call.
++Trace the actual call and trial schedule before changing it. Consider independent
++algorithm discovery, informative counterexamples, experimental instrumentation,
++practice allocation, selection bias and generalization. Preserve effective mechanisms.
++Choose improvements whose benefits justify their complexity. Keep the successor able
++to improve itself. Be concise and finish every file including its closing delimiter."""
+ 
+ REVIEW = """Act as a critical independent reviewer of the complete current draft below.
+ Trace actual behavior with the stated budgets, small and large practice sets, malformed

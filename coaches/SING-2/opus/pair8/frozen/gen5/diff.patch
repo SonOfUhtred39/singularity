@@ -1,0 +1,310 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -2,12 +2,15 @@
+ 
+ improve(): one deep chain of rounds. Every round passes on what was learned: notes, scores by level, failures,
+ crashes and processor times measured here, the output of probe scripts the model asked for, and the strongest
+-rival draft. A probe runs before its round is scored and may write fitted.py, constants or tables computed
+-from the practice puzzles, which then belongs to the solver. Where time allows, such a probe is run again on
+-parts of the practice puzzles, and the solver is scored on the puzzles each fit has not seen, so that fitted
+-and unfitted drafts are compared fairly. A reply may hold variants of its solver, which are all scored, so that
+-spare trials settle open choices, most of all in the last round. A solver that is perfect on the practice
+-puzzles is still stress-tested once and reviewed once.
++rival draft. A probe runs before its round is scored and may write fitted.py, constants, tables or settled
++choices between rules computed from the practice puzzles, which then belongs to the solver. Probes get a helper,
++lab.py, that runs solvers as the scorer does, and history.json, all earlier answers with their scores, so that
++one round can compare many readings by itself. Where time allows, a fitting probe is run again on parts of the
++practice puzzles (with REFIT set, so that it can skip its other experiments), and the solver is scored on the
++puzzles each fit has not seen, so that fitted and unfitted drafts are compared fairly. A reply may hold variants
++of its solver, which are all scored, so that spare trials settle open choices, most of all in the last round.
++When rounds stop helping, the request says so and asks for another approach. A solver that is perfect on the
++practice puzzles is still stress-tested once and reviewed once.
+ rewrite(): writes the next improver, runs each draft on toy jobs, and returns the last one that works.
+ """
+ 
+@@ -33,9 +36,11 @@
+ OWN_SECONDS = 380  # start no optional local work after this much of our own time
+ LAST_SECONDS = 480  # the same for the probe of the last round, which the final solver may depend on
+ FOLD_SECONDS = 540  # repeated fits of the last round must be over by then
++STOP_SECONDS = 565  # no probe may run beyond this
+ PROBE_SECONDS = 90
+ FOLDS = 4  # a fitting probe is repeated this often, each time without one part of the puzzles
+-FOLD_PROBE_SECONDS = 20  # only probes at most this slow are repeated
++FOLD_PROBE_SECONDS = 20  # only fits at most this slow are repeated
++REFIT = "REFIT"  # environment variable, "1" while a fit is repeated
+ SMOKE_SECONDS = 150
+ SMOKE_FLAG = "IMPROVE_SMOKE_TEST"
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+@@ -90,26 +95,39 @@
+ ALL practice puzzles in practice.json in the current directory (a list of {{"id", "puzzle", "answer"}}) and can
+ import your solver files. Clocks show ordinary time there, so a solver called from it must measure its time
+ limit from its own start. It may use two processes and 700 MB of memory in all.
+-It may also write {FITTED} to the current directory: constants, weights or tables computed from the practice
+-puzzles, as Python source under {FITTED_BYTES // 1000} KB. That file then joins your solver, in this round and
+-later ones, until it is replaced; import it inside try/except with built-in defaults, since it may be missing.
++history.json holds every answer the earlier drafts gave, with the score it earned (a list of {{"draft", "id",
++"submitted", "score"}}, empty in the first round): the evidence for how answers are scored.
++The probe, but never the solver, can import lab: lab.run(puzzles, module="solve", fitted=None) runs that module's
++solve() on a list of puzzles as the scorer does, in fresh processes, two at a time, and returns a list of
++(answer as JSON gives it back, processor seconds, traceback or ""), with (None, None, "stopped") for a run that
++did not finish. An answer that took more than 2 processor seconds would not count. A string given as fitted
++replaces the source of {FITTED} for these runs. A solver that searches for 1.5 seconds costs about 0.8 seconds
++per puzzle here, so use lab for timing and final checks, and call functions directly to compare many readings.
++The probe may also write {FITTED} to the current directory: constants, weights or tables computed from the
++practice puzzles, as Python source under {FITTED_BYTES // 1000} KB. That file then joins your solver, in this round
++and later ones, until it is replaced; import it inside try/except with built-in defaults, since it may be missing.
+ Use it only for general quantities that carry over to new puzzles, never for stored answers. Write it early
+ and again when it gets better. Judge the fit on puzzles left out of the fitting and print that result, because
+ the scores on the practice puzzles flatter anything fitted to them.
+-A probe that writes {FITTED} within {FOLD_PROBE_SECONDS} seconds is also run {FOLDS} more times, each time with a
+-part of the puzzles missing from practice.json, and your solver is then scored only on puzzles its fit has not
+-seen. So fit in the probe, from practice.json alone and for any number of puzzles, rather than typing constants
+-tuned by hand into the solver; the fit on all puzzles is what is finally used."""
++This also settles readings of the rules: where several are possible, give the solver a switch for each open
++question, let the probe try the combinations on all puzzles, and write the winning switches to {FITTED}. One
++round can so compare hundreds of readings instead of one. On a tie keep the most natural reading.
++A probe that writes {FITTED} is, if the fit takes under {FOLD_PROBE_SECONDS} seconds, also run {FOLDS} more times,
++each time with a part of the puzzles missing from practice.json, and your solver is then scored only on puzzles
++its fit has not seen. In these repeats os.environ.get("{REFIT}") is "1": do only the fit then, the same way as in
++the first run, write {FITTED} and skip all other experiments. So fit in the probe, from practice.json alone and
++for any number of puzzles, rather than typing constants tuned by hand into the solver; the fit on all puzzles is
++what is finally used."""
+ 
+ PROBE = f"""\
+ You may add one extra file, probe.py: an experiment. {PROBE_FACTS}
+ The next round sees what the probe prints (keep it under 6000 characters, label every line so that a stranger
+-understands it, and print the most important things first). Use it to settle what you are unsure of: test
+-competing hypotheses on every puzzle, fit unknown constants, compare the quality of your answers with the
+-practice answers, print the smallest counterexamples. It can also make up new puzzles in the style of the
+-practice ones, larger and odder, to find crashes, slow cases, invalid answers, and disagreements between your
+-solver and a slow but certain method. Catch exceptions per experiment, so that one mistake does not lose the
+-rest. It is not part of the solver, so send your best solver as well."""
++understands it, and print the most important things first). Rounds are few, so nearly always send one, and let it
++answer several questions at once: test competing hypotheses on every puzzle, fit unknown constants, compare the
++quality of your answers with the practice answers, print the smallest counterexamples. It can also make up new
++puzzles in the style of the practice ones, larger and odder, to find crashes, slow cases, invalid answers, and
++disagreements between your solver and a slow but certain method. Catch exceptions per experiment, so that one
++mistake does not lose the rest. It is not part of the solver, so send your best solver as well."""
+ 
+ LAST = f"""\
+ This is the last round. The best of your programs and the drafts so far is kept. Prefer changes that will hold
+@@ -122,6 +140,12 @@
+ torn between readings of a rule, methods or settings, and make them differ in what matters most to the score.
+ solve.py itself must be your best guess. A variant must define solve(puzzle) and cannot import solve.py, so put
+ shared code in another module and keep variants short."""
++
++STALLED = """\
++NO PROGRESS: the last %d round(s) did not beat a score reached before. More small corrections of the same idea
++will probably fail too. Write down the assumptions all drafts share, and doubt each of them against the puzzles
++that no draft solved: the reading of the input, the order of steps, ties, hidden rules, the objective, what the
++score rewards. Then try something that differs in kind, not in detail, while the best draft stays safe."""
+ 
+ SLANTS = [
+     "Aim for the exact rule or an exact algorithm, derived carefully from the description and the examples.",
+@@ -158,8 +182,9 @@
+ """
+ 
+ # Runs one puzzle the way the real scorer does: all clocks show processor time.
++# Arguments: puzzle file, result file, module. Writes [seconds, note, answer].
+ RUNNER = '''\
+-import json, sys, time, traceback
++import importlib, json, sys, time, traceback
+ try:
+     import resource
+     resource.setrlimit(resource.RLIMIT_AS, (450 << 20, 450 << 20))
+@@ -170,14 +195,56 @@
+     puzzle = json.load(f)
+ cpu = time.process_time
+ time.monotonic = time.perf_counter = time.time = cpu
+-note = ""
++note, answer = "", None
+ try:
+-    from solve import solve
+-    solve(puzzle)
++    answer = importlib.import_module(sys.argv[3]).solve(puzzle)
+ except BaseException:
+     note = traceback.format_exc()[-700:]
++seconds = cpu()
++try:
++    text = json.dumps([seconds, note, answer])
++except Exception as exc:
++    text = json.dumps([seconds, note + "the answer is not JSON: " + repr(exc)[:300], None])
+ with open(sys.argv[2], "w") as f:
+-    json.dump([cpu(), note], f)
++    f.write(text)
++'''
++
++# The helper module for probes; it needs runner_.py beside it.
++LAB = '''\
++import json, os, shutil, subprocess, sys, tempfile
++from concurrent.futures import ThreadPoolExecutor
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++
++
++def run(puzzles, module="solve", fitted=None):
++    """[(answer, processor seconds, traceback or "")], every puzzle in a fresh process, two at a time."""
++    folder = tempfile.mkdtemp(dir=HERE)
++
++    def one(job):
++        n, puzzle = job
++        source, target = os.path.join(folder, "in%d.json" % n), os.path.join(folder, "out%d.json" % n)
++        with open(source, "w") as f:
++            json.dump(puzzle, f)
++        try:
++            subprocess.run([sys.executable, "runner_.py", source, target, module], cwd=folder, timeout=8,
++                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++            with open(target) as f:
++                seconds, note, answer = json.load(f)
++            return answer, seconds, note
++        except (OSError, ValueError, subprocess.SubprocessError):
++            return None, None, "stopped"
++    try:
++        for name in os.listdir(HERE):
++            if name.endswith(".py"):
++                shutil.copy(os.path.join(HERE, name), folder)
++        if fitted is not None:
++            with open(os.path.join(folder, "fitted.py"), "w", encoding="utf-8") as f:
++                f.write(fitted)
++        with ThreadPoolExecutor(2) as pool:
++            return list(pool.map(one, enumerate(puzzles)))
++    finally:
++        shutil.rmtree(folder, ignore_errors=True)
+ '''
+ 
+ PROBE_RUNNER = '''\
+@@ -259,6 +326,9 @@
+         allowed = max(0, min(5, spare) if last else min(3, spare // (3 * width)))
+         try:
+             prompt = request + standing(drafts, tested, shown) + show_findings(findings) + "".join(lessons)
++            if not last:
++                prompt += (f"\n\nThis is round {round_no + 1}. At most {api.calls_left - width} more will follow, "
++                           "so settle the biggest uncertainty now.")
+             prompt += "\n\n" + (LAST if last else PROBE)
+             if allowed:
+                 names = ", ".join(f"solve_alt{k}.py" for k in range(1, allowed + 1))
+@@ -279,6 +349,7 @@
+         round_no += 1
+         reviews += perfect
+         lessons = []
++        history = make_history(drafts)
+         for reply in replies:
+             try:  # never lose the drafts we have
+                 # a stray file that is no module (notes, data) must not cost us the solver
+@@ -294,17 +365,21 @@
+                         if changed and check(changed, around, "solve.py", ["solve"]):
+                             around = dict(base)
+                         around.update(variants)
+-                        text, fitted = run_probe(probe, around, practice)
++                        text, fitted = run_probe(probe, around, practice, history,
++                                                 min(PROBE_SECONDS, STOP_SECONDS - spent))
+                         took = time.monotonic() - started
+                         if fitted:
+                             changed[FITTED] = fitted
+-                            limit = 1.5 * took + 3
++                            # a slow probe that knows of repeats may have a quick fit
++                            limit = min(1.5 * took + 3, FOLD_PROBE_SECONDS + 5)
+                             end = FOLD_SECONDS if last else OWN_SECONDS
+                             parts = None
+-                            if took > FOLD_PROBE_SECONDS or spent + took + FOLDS * limit >= end:
++                            if took > FOLD_PROBE_SECONDS and REFIT not in probe:
+                                 text += "\n(it was too slow to be repeated on parts of the puzzles)"
++                            elif spent + took + FOLDS * limit >= end:
++                                text += "\n(no time was left to repeat it on parts of the puzzles)"
+                             else:
+-                                parts = cross_fit(probe, around, practice, limit)
++                                parts = cross_fit(probe, around, practice, history, limit)
+                                 if not parts:
+                                     text += (f"\n(repeated on a part of the puzzles, it wrote no usable {FITTED} "
+                                              f"within {limit:.0f} seconds)")
+@@ -360,6 +435,12 @@
+     return max(drafts, key=lambda d: (worth(d), d["round"], -d["order"]))
+ 
+ 
++def make_history(drafts):
++    """Every scored answer so far, for the probes."""
++    return [{"draft": f"round {d['round']}, {d['name']}", "id": i, "submitted": d["submitted"].get(i), "score": s}
++            for d in drafts for i, s in d["by_id"].items()]
++
++
+ def evaluate(files, tested, api, folds):
+     """Scores a draft; with a cross-fitted module, every puzzle is run with a fit that has not seen it."""
+     ids = [p["id"] for p in tested]
+@@ -426,6 +507,9 @@
+         mark = " (the best)" if d is best else ""
+         unseen = [s for i, s in d["by_id"].items() if i not in shown]
+         fresh = f"; on the puzzles not printed above {sum(unseen) / len(unseen):.3f}" if unseen else ""
++        if d is not best:
++            other = sum(d["submitted"].get(i) != best["submitted"].get(i) for i in d["by_id"])
++            fresh += f"; {other} of its {len(d['by_id'])} answers differ from those of the best"
+         if d["crossed"]:
+             fresh += f" (each puzzle scored with a {FITTED} computed without it, so the fit does not flatter it)"
+         elif FITTED in d["files"]:
+@@ -470,6 +554,14 @@
+                      f"did better on {json.dumps(better)}. Take over what it does right. "
+                      "Its files that differ from the best draft:")
+         parts.append(clip(show(brief(differing)), SOURCE_CHARS))
++    if best["score"] <= PERFECT:
++        if len(drafts) > 1:
++            unsolved = [i for i in best["by_id"] if max(d["by_id"].get(i, 0) for d in drafts) < PERFECT]
++            parts.append(f"\nNo draft got full score on {len(unsolved)} puzzles: {json.dumps(unsolved)}")
++        reached = min(d["round"] for d in drafts if d["score"] >= best["score"] - 1e-6)
++        stalled = max(d["round"] for d in drafts) - reached
++        if stalled > 0:
++            parts.append("\n" + STALLED % stalled)
+     return "\n".join(parts)
+ 
+ 
+@@ -558,10 +650,10 @@
+         source, target = os.path.join(folder, f"in{n}.json"), os.path.join(folder, f"out{n}.json")
+         with open(source, "w") as f:
+             json.dump(p["puzzle"], f)
+-        run_process([sys.executable, "runner_.py", source, target], folder, 6)
++        run_process([sys.executable, "runner_.py", source, target, "solve"], folder, 6)
+         try:
+             with open(target) as f:
+-                seconds, note = json.load(f)
++                seconds, note = json.load(f)[:2]
+             return p["id"], (round(seconds, 2), note)
+         except (OSError, ValueError):
+             return p["id"], (None, "")
+@@ -576,13 +668,18 @@
+         shutil.rmtree(folder, ignore_errors=True)
+ 
+ 
+-def run_probe(probe, files, practice, seconds=PROBE_SECONDS):
++def run_probe(probe, files, practice, history, seconds, refit=False):
+     """Returns (what the probe printed, the source of the fitted module it wrote or None)."""
+     folder = tempfile.mkdtemp()
+     try:
++        known = {p["id"] for p in practice}  # a repeated fit must not learn of the puzzles left out
++        past = [h for h in history if h["id"] in known]
+         write_files(folder, {**files, "probe.py": probe, "probe_runner_.py": PROBE_RUNNER,
+-                             "practice.json": json.dumps(practice)})
+-        code, text = run_process([sys.executable, "-u", "probe_runner_.py"], folder, seconds)
++                             "lab.py": LAB, "runner_.py": RUNNER,
++                             "practice.json": json.dumps(practice),
++                             "history.json": json.dumps(past, default=str)})
++        code, text = run_process([sys.executable, "-u", "probe_runner_.py"], folder, seconds,
++                                 {REFIT: "1" if refit else ""})
+         text = clip(text, 8000) + ("\n(stopped: out of time)" if code is None else "")
+         fitted, remark = read_fitted(folder, files.get(FITTED))
+         return text + remark, fitted
+@@ -592,7 +689,7 @@
+         shutil.rmtree(folder, ignore_errors=True)
+ 
+ 
+-def cross_fit(probe, files, practice, seconds):
++def cross_fit(probe, files, practice, history, seconds):
+     """Repeats a fit without one part of the puzzles at a time: [(ids left out, fitted module)], or None."""
+     # an earlier fit has seen all the puzzles, so it must not be there to start from
+     files = {n: t for n, t in files.items() if n != FITTED}
+@@ -604,7 +701,7 @@
+             continue
+         if not kept:
+             return None
+-        fitted = run_probe(probe, files, kept, seconds)[1]
++        fitted = run_probe(probe, files, kept, history, seconds, refit=True)[1]
+         if not fitted:
+             return None
+         made.append((left, fitted))

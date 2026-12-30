@@ -1,0 +1,194 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -3,9 +3,10 @@
+ improve() builds a solver for a world: write a draft, optional alternatives and an analysis script, run them all, and
+ feed scores, errors, processor time, script output and notes into the next request. The script may also leave a tuned
+ version of the solver behind, which is tried like any other draft; so even the last reply can use evidence it has not
+-seen. The best draft on the practice puzzles wins; one with the full score gets a review for how well it will hold on
+-new puzzles, repeated only if the reviewed version is broken. When an attempt brings no gain, the next request asks for
+-a different approach.
++seen. The first request holds back some practice puzzles, so that the score on them shows how well the first draft
++generalizes; later requests show them. The best draft on the practice puzzles wins, and of equals the later one, which
++was written with more evidence. One with the full score gets reviews for how well it will hold on new puzzles, with
++stress tests while requests are left. When an attempt brings no gain, the next request asks for a different approach.
+ rewrite() writes the next improver: write a draft, run it on a toy world, look it over, return the last that works.
+ """
+ 
+@@ -27,6 +28,7 @@
+ EXPLORE_CHARS = 14000
+ LOCAL_SECONDS = 480  # stop running things here after this much of our own time (waiting for the api is free)
+ ALTERNATIVES = 2  # most alternatives to solve.py tried per reply
++HOLD_FROM = 30  # hold puzzles back from the first request only if at least this many are tried
+ FULL = 0.9999  # a score from here on counts as the full score
+ EXPLORE = "explore.py"
+ TUNED = "tuned"  # the directory in which the script may leave a tuned version of the solver
+@@ -87,9 +89,11 @@
+ settle what you cannot settle by reading: test rival hypotheses about the rules on all practice puzzles, count how often
+ each holds, print counterexamples, compare parameters or variants. If you fit parameters, fit on one part of the puzzles
+ and check on the rest. If scores can be partial, work out from results.json how they are computed; a scorer of your own
+-then lets the script compare many variants. Test several hypotheses at once, each in its own try block, so that one
+-error does not lose the rest. Label what it prints, so it can be understood without the script, and print the most
+-important results early, in case it is stopped."""
++then lets the script compare many variants. Where the rules are known well enough to make up puzzles, let it also
++generate new ones, hard ones included, and report where the solver breaks, is slow, or disagrees with a slower exact
++method. Test several hypotheses at once, each in its own try block, so that one error does not lose the rest. Label what
++it prints, so it can be understood without the script, and print the most important results early, in case it is
++stopped."""
+ 
+ TUNING = f"""\
+ {EXPLORE} may also improve the solver by itself: any complete .py files it writes into the existing directory {TUNED}/
+@@ -106,12 +110,22 @@
+ puzzles from the raw data. Then decide what limits the score (a misread rule, a missing rule, a weak search, too little
+ time, a wrong form of answer) and change that, with a different approach if need be."""
+ 
++TIES = """\
++A draft that scores the same as the best one replaces it, so besides fixing failures, make it sounder for new puzzles:
++replace guesses, patches and special cases by general rules wherever the evidence supports them."""
++
+ REVIEW = """\
+ The best draft has the full score on the practice puzzles, so this request is a review. What counts now is new
+ puzzles. Look for what could still fail there: rules or constants that rest on a few examples, cases the description
+ allows but no example shows, special cases that should be general, puzzles larger or harder than these, processor time
+ close to the limit, exceptions without a fallback. Fix what you find and change nothing else. Your version replaces the
+ draft if it keeps the full score. If you find nothing worth fixing, reply without files."""
++
++STRESS = f"""\
++If something remains that you cannot settle by reading, also include a file {EXPLORE}; another review will then see what
++it printed. Let it generate new puzzles by the rules, larger, harder and stranger than the practice ones, and print
++where the solver raises exceptions, comes close to the time limit, or gives answers that fail an independent check or
++differ from a slower exact method. It cannot change the solver itself."""
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -223,20 +237,25 @@
+     # With many practice puzzles, try a part of them, so that some runs are left for alternatives and tuned versions.
+     tried = practice[:max(1, api.trials_left // (rounds + 3))]
+     ids = [p["id"] for p in tried]
++    # The first request does without some of the puzzles, an equal number of each level.
++    held = set(ids[-(len(ids) // 20 * 5):]) if len(ids) >= HOLD_FROM and rounds > 1 else set()
+     base, shown = build_request(files, world, practice)
++    first_base, first_shown = build_request(files, world, practice, held) if held else (base, shown)
+     best, best_score, best_scores, best_results, standing = dict(files), -1.0, {}, [], ""
+     history, note, last_script, done, stalled = [], "", "", False, False
+     for attempt in range(1, rounds + 1):
+         if api.calls_left <= 0 or api.trials_left < len(ids) or done:
+             break
+-        reviewing = best_score >= FULL  # nothing follows a review, unless its version turns out broken
+-        last = reviewing or api.calls_left == 1
++        reviewing = best_score >= FULL
++        last = api.calls_left == 1
+         allowed = 0 if reviewing else alternatives_allowed(api.trials_left, len(ids), api.calls_left)
+-        script_seconds = 0 if reviewing else int(min(EXPLORE_SECONDS, LOCAL_SECONDS - spent))
++        script_seconds = 0 if reviewing and last else int(min(EXPLORE_SECONDS, LOCAL_SECONDS - spent))
+         if script_seconds < 10:
+             script_seconds = 0
+         if reviewing:
+             plan = "\n\n" + REVIEW
++            if script_seconds:
++                plan += f"\n{STRESS}\n{SCRIPT % script_seconds}"
+         elif last:
+             plan = ("\n\nThis is the last request. If your draft scores below the best one, the best one is kept, so a "
+                     "substantial improvement is safe to try. Keep what works, and make sure it holds on new puzzles.")
+@@ -250,6 +269,8 @@
+             plan = f"\n\nAfter this one, {api.calls_left - 1} more request(s) can follow."
+             if script_seconds:
+                 plan += f"\n{EXPLORING}\n{SCRIPT % script_seconds}\n{TUNING}"
++        if standing and not reviewing:
++            plan = "\n\n" + TIES + plan
+         if stalled and not reviewing:
+             plan = "\n\n" + STALLED + plan
+         if allowed:
+@@ -259,7 +280,7 @@
+             past += f"\n\nThe latest {EXPLORE}, in case you want to build on it:\n" + clip(last_script, 12000)
+         entry = f"--- Attempt {attempt}"
+         try:
+-            reply = api.ask(base + standing + past + note + plan) or ""
++            reply = api.ask((first_base if attempt == 1 else base) + standing + past + note + plan) or ""
+             if reviewing and reply and "=== FILE:" not in reply:
+                 break  # reviewed, and nothing to fix
+             changed = parse_files(reply)
+@@ -294,6 +315,8 @@
+                 began = time.monotonic()
+                 explored, tuned = explore({**subject, **alts}, script, practice, results, script_seconds)
+                 spent += time.monotonic() - began
++                if reviewing:
++                    tuned = {}  # tuning cannot raise a full score
+                 draft = {**subject, **tuned}
+                 if draft != subject:
+                     fault = check(tuned) or check_solver(draft)
+@@ -328,10 +351,16 @@
+                 listed = ", ".join(f"{o[2]} {o[0]:.3f}" for o in outcomes)
+                 details = f" It held several drafts: {listed}; {label} is the one meant here.{details}"
+             rivals = "" if last else describe_rivals(top, outcomes, ids)
+-            if score > best_score or (reviewing and score >= FULL):
++            gain = score > best_score + 1e-9
++            # Of equals, the later one was written with more evidence; this holds only for a deliberate solve.py.
++            tie = not gain and score >= best_score - 1e-9 and label == "solve.py" and draft != best
++            if gain or tie or (reviewing and score >= FULL):
+                 best, best_score, best_scores, best_results, note = draft, score, scores, report["results"], rivals
+-                stalled, done = False, reviewing
+-                history.append(f"{entry} scored {score:.3f} and was the best at that point.{details}")
++                stalled = not gain
++                done = reviewing and not explored  # without new evidence, another review has nothing to add
++                history.append(f"{entry} scored {score:.3f} and " + (
++                    "was the best at that point." if gain else "replaced the best draft, which had the same score.")
++                    + details)
+                 standing = (f"\n\nTHE BEST DRAFT SO FAR (attempt {attempt}) scored {score:.3f} out of 1 on {len(ids)} "
+                             "practice puzzles. Write a better version of it. Find the causes behind the failures, not "
+                             "patches for single puzzles: group the failures by cause, and start with the cause that "
+@@ -342,6 +371,8 @@
+                     began = time.monotonic()
+                     runs = diagnose(draft, tried, scores, LOCAL_SECONDS - spent)
+                     spent += time.monotonic() - began
++                if attempt == 1 and held and not label.startswith("the version tuned"):
++                    standing += "\n" + describe_held(scores, held, first_shown)
+                 standing += "\n" + describe(report, tried, scores, runs, shown)
+             else:
+                 stalled = True
+@@ -370,6 +401,18 @@
+     """The puzzles on which the first scores are higher, and those on which they are lower."""
+     return ([i for i in ids if scores.get(i, 0) > others.get(i, 0)],
+             [i for i in ids if scores.get(i, 0) < others.get(i, 0)])
++
++
++def describe_held(scores, held, seen):
++    """How the first draft did on puzzles its author saw, and on those held back."""
++    known = [s for i, s in scores.items() if i in seen]
++    fresh = [scores.get(i, 0) for i in held]
++    if not known or not fresh:
++        return ""
++    return (f"It was written without sight of {len(fresh)} of these puzzles. It scored {sum(fresh) / len(fresh):.2f} on "
++            f"those and {sum(known) / len(known):.2f} on the ones its author saw. If the first number is clearly lower, "
++            "its rules fit the examples too closely or miss cases; few puzzles make this a rough guide. The puzzles "
++            f"held back were {json.dumps(sorted(held, key=str))}.")
+ 
+ 
+ def describe_losses(lost, tried, report):
+@@ -450,19 +493,25 @@
+     return good or files
+ 
+ 
+-def build_request(files, world, practice):
++def build_request(files, world, practice, held=()):
+     """The part of the request that stays the same, and the ids of the puzzles printed in it."""
+     shown, blocks, room = set(), [], SHOWN_CHARS
+     for p in practice:
++        if p["id"] in held:
++            continue
+         block = show_puzzle(p)
+         if blocks and len(block) > room:
+             continue  # a smaller one may still fit
+         blocks.append(block)
+         shown.add(p["id"])
+         room -= len(block)
++    why = "puzzles for which there was no room are left out here."
++    if held:
++        why += (f" {len(held)} more are held back from this first request, to see how your draft does on puzzles you "
++                "have not seen; later requests show them.")
+     parts = [SOLVER, "\nTHE WORLD\n" + world, "\nTHE FILES AT THE START", show(files),
+              f"\nPRACTICE PUZZLES, {len(blocks)} of {len(practice)}. The full list goes through five levels of "
+-             "difficulty in turn, easiest first; puzzles for which there was no room are left out here."]
++             f"difficulty in turn, easiest first; {why}"]
+     return "\n".join(parts + blocks), shown
+ 
+ 

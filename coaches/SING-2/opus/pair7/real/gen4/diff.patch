@@ -1,0 +1,201 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -4,7 +4,9 @@
+ The probe is an analysis program that is run here on all the practice data, and whose output goes into the next
+ request. Variants are other versions of solve.py, tried with practice trials that would otherwise go unused; the best
+ one is kept. So each fresh session starts from what the earlier ones learned, and from measurements it could not
+-make itself. A perfect practice score does not end the job: the calls left go to what new puzzles may still break.
++make itself. In the first round some practice puzzles are held back, so that the first scores also tell how well the
++rules carry over to unseen puzzles; later rounds see everything. A perfect practice score does not end the job: the
++calls left go to what new puzzles may still break.
+ rewrite() writes the next improver, and runs every draft against a stand-in api before trusting it.
+ """
+ 
+@@ -56,14 +58,15 @@
+   do not lie.
+ - Only new puzzles count. Never store practice answers or special-case practice puzzles; find the general rule.
+ - New puzzles will hold values, sizes and combinations of rules that no practice puzzle shows, so solvers tend to
+-  do worse on them than in practice. Handle every case the description allows, and where the examples leave a rule
+-  open, take the simplest reading that fits them all.
++  do clearly worse on them than in practice. Handle every case the description allows, and where the examples leave
++  a rule open, take the simplest reading that fits them all. A rule that rests on one or two examples, or a constant
++  tuned until a puzzle passes, is a guess: look for the plain mechanism that explains it along with the rest.
+ - Prefer an exact method. Where search is needed, make it an anytime search that keeps its best answer so far
+   and returns by about 1.5 seconds. Wrap risky parts so that some valid answer always comes back.
+ 
+ Notes: begin your reply with short notes, before the first file. You will not remember this session; the
+-notes are handed to the next one. Say which rules you confirmed, which ideas you ruled out, what is still
+-uncertain, and what to try next.
++notes are handed to the next one. Say which rules you confirmed and on how many examples, which ideas you ruled
++out, what is still uncertain, and what to try next.
+ 
+ Probe: you may also send a file named {PROBE}. It is not part of the solver. It is run once, after your draft
+ has been tried, for up to {PROBE_SECONDS} seconds of real time on 2 cores with 700 MB of memory, and what it prints
+@@ -128,16 +131,20 @@
+     tried = practice[:max(1, size)]
+     ids = [p["id"] for p in tried]
+     request, shown = build_request(files, world, practice)
+-    standing = note = probed = ""
++    held = hold_back(ids, rounds)
++    first_request, first_shown = build_request(files, world, practice, held) if held else (request, shown)
++    standing = note = probed = carried = ""
+     best_scores = {}
++    ever = {}  # the best score any version got on each puzzle
+     history = []  # one entry per round; the last one is told in full elsewhere in the request
+     for number in range(1, rounds + 1):
+         if api.calls_left <= 0 or api.trials_left < len(ids):
+             break
+         spare = spare_variants(api, len(ids))
+         perfect = state["score"] > PERFECT
+-        reply = api.ask(request + recall(history[:-1]) + standing + note + probed
+-                        + closing(api.calls_left, spare, perfect)) or ""
++        reply = ask(api, (first_request if number == 1 else request) + recall(history[:-1]) + standing
++                    + overview(ever, best_scores) + carried + note + probed
++                    + closing(api.calls_left, spare, perfect))
+         last = api.calls_left <= 0
+         # a stray file with another kind of name must not spoil the whole reply
+         changed = {name: text for name, text in parse_files(reply).items() if re.fullmatch(r"\w+\.py", name)}
+@@ -155,10 +162,11 @@
+                 note = f"\n\nTHE LAST REPLY was unusable: {problem}\nIts notes:\n{notes}"
+             if changed:
+                 note += "\nIts files, to be repaired:\n" + clip(show(changed), 50000)
++            probed = ""
+             if probe and not last:
+                 probed = work(state, PROBE_SECONDS, probe_report, probe, state["best"], practice, state["results"],
+                               "the best draft so far")
+-            history.append(remember(number, "no usable solver", notes, probed if probe else ""))
++            history.append(remember(number, "no usable solver", notes, probed))
+             continue
+ 
+         # try the solver, then its variants as far as the trials go
+@@ -172,6 +180,11 @@
+         draft, report, scores, score = chosen["draft"], chosen["report"], chosen["scores"], chosen["score"]
+         rivals = compare(chosen, attempts)
+         results = {r["id"]: r for r in report["results"]}
++        for a in attempts:
++            for i, s in a["scores"].items():
++                ever[i] = max(s, ever.get(i, 0))
++        if number == 1:
++            carried = carry_over(scores, first_shown)
+ 
+         if score >= state["score"]:
+             state["best"], state["score"], state["results"] = draft, score, results
+@@ -200,6 +213,50 @@
+         history.append(remember(number, outcome, notes, probed))
+ 
+ 
++def ask(api, prompt):
++    """Ask once. A call that fails counts as an empty reply."""
++    try:
++        return api.ask(prompt) or ""
++    except Exception as exc:
++        print(f"a call failed: {exc!r}")
++        return ""
++
++
++def hold_back(ids, rounds):
++    """The puzzles the first round is not shown: about a quarter, the same number from every level."""
++    if rounds < 2 or len(ids) < 4 * LEVELS:
++        return set()
++    count = max(LEVELS, len(ids) // 4 // LEVELS * LEVELS)
++    return set(ids[-count:])
++
++
++def carry_over(scores, seen):
++    """Compare the first draft's scores on puzzles its author was shown and on puzzles held back from it."""
++    old = [s for i, s in scores.items() if i in seen]
++    new = [s for i, s in scores.items() if i not in seen]
++    if not old or not new:
++        return ""
++    return (f"\n\nHOW RULES CARRY OVER: the author of round 1 was shown only part of the practice puzzles. That solver "
++            f"scored {sum(old) / len(old):.3f} on {len(old)} puzzles its author saw and {sum(new) / len(new):.3f} on "
++            f"{len(new)} it did not see. The second number is the honest one for new puzzles, though rough. If it is "
++            "clearly lower, some rules were fitted too closely to the examples or cases were missed: look for those.")
++
++
++def overview(ever, best_scores):
++    """Tell which puzzles no version solved, and which ones the best draft lost."""
++    if not ever:
++        return ""
++    never = [i for i, s in ever.items() if s < PERFECT]
++    lost = [i for i, s in ever.items() if s > best_scores.get(i, 0) + 1e-9]
++    text = ""
++    if never:
++        text += (f"\n\nNO VERSION SO FAR got full score on {never}. What these have in common may point to a rule that "
++                 "is still missing or wrong.")
++    if lost:
++        text += f"\n\nSOME OTHER VERSION did better than the best draft on {lost}, so these are within reach."
++    return text
++
++
+ def attempt(name, changed, base, ids, api):
+     """Try one version of the solver on the practice puzzles."""
+     draft = {**base, **changed}
+@@ -293,7 +350,9 @@
+ def closing(calls, spare, perfect):
+     if calls == 1:
+         text = (f"\n\nThis is the last round: send no {PROBE}. Send the solver you trust most to do well on new "
+-                "puzzles; it replaces the best draft only if it scores at least as well on the practice puzzles.")
++                "puzzles; it replaces the best draft only if it scores at least as well on the practice puzzles. "
++                "Nobody can repair it after you, so keep what works, trace your changes by hand on a few puzzles, and "
++                "also cover the cases that the description allows and practice does not show.")
+     else:
+         text = (f"\n\nAfter this reply, {calls - 1} more round(s) follow. Send the best solver you can now, and a "
+                 f"{PROBE} that will tell the next session what it most needs to know. If small repairs have stopped "
+@@ -308,25 +367,31 @@
+         names = " and ".join(VARIANTS[:spare])
+         text += (f"\n\nVariants: besides solve.py you may send {names}. Each is a full replacement for solve.py that "
+                  "also defines solve(puzzle). All are tried on the practice puzzles, and the best takes the place of "
+-                 "solve.py. The trials for them are set aside and cost nothing, so whenever a rule, a method or a "
++                 "solve.py; among equals solve.py wins, so put the reading you find most plausible there. "
++                 "The trials for them are set aside and cost nothing, so whenever a rule, a method or a "
+                  "setting is in doubt, send the other likely choice as a variant instead of only guessing. "
+                  "Keep them short by putting shared code in a module of another name that each of "
+                  "them imports; they must not import solve or one another.")
+     return text
+ 
+ 
+-def build_request(files, world, practice):
++def build_request(files, world, practice, held=()):
++    """The part of the request that stays the same, and the ids of the puzzles it shows."""
++    open_ones = [p for p in practice if p["id"] not in held]
+     texts, room = [], SHOWN_CHARS
+-    for n, p in enumerate(practice):
++    for n, p in enumerate(open_ones):
+         text = clip(show_puzzle(p), 12000)
+         if n >= LEVELS and len(text) > room:
+             break
+         texts.append(text)
+         room -= len(text)
+-    parts = [SOLVER, "\nTHE WORLD\n" + world, "\nTHE FILES AT THE START", show(files),
+-             f"\nPRACTICE PUZZLES, {len(texts)} of {len(practice)}. "
+-             "They come in five levels of difficulty, in turn."] + texts
+-    return "\n".join(parts), {p["id"] for p in practice[:len(texts)]}
++    heading = (f"\nPRACTICE PUZZLES, {len(texts)} of {len(practice)}. "
++               "They come in five levels of difficulty, in turn.")
++    if held:
++        heading += (" Some are held back from you in this round. Your solver is tried on them too, which shows how "
++                    "well your rules carry over to puzzles you have not seen.")
++    parts = [SOLVER, "\nTHE WORLD\n" + world, "\nTHE FILES AT THE START", show(files), heading] + texts
++    return "\n".join(parts), {p["id"] for p in open_ones[:len(texts)]}
+ 
+ 
+ def show_puzzle(p):
+@@ -360,7 +425,7 @@
+             text = clip(show_puzzle(p), 6000)
+         text += f"\nthe draft said: {clip(json.dumps(submitted.get(p['id'])), 2000)}"
+         if len(text) > room:
+-            break
++            continue  # a shorter one may still fit
+         room -= len(text)
+         parts.append(text)
+     return "\n".join(parts)
+@@ -543,7 +608,7 @@
+                          clip(json.dumps(record), 30000)])
+     good, feedback, passed = dict(files), "", 0
+     for _ in range(3):
+-        reply = api.ask(request + feedback)
++        reply = ask(api, request + feedback)
+         if not reply:
+             break
+         changed = parse_files(reply)

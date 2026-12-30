@@ -1,0 +1,192 @@
+{
+ "benchmark": "SING-2-draft-1",
+ "model": "astra",
+ "effort": "medium",
+ "control": null,
+ "size": "standard",
+ "reading": "no clear improvement",
+ "ratings": [
+  923,
+  943,
+  949
+ ],
+ "gain": {
+  "value": 26,
+  "range": [
+   -90,
+   142
+  ]
+ },
+ "trend": {
+  "value": -13,
+  "range": [
+   -186,
+   160
+  ]
+ },
+ "points": [
+  45.4,
+  48.1,
+  47.6
+ ],
+ "whole_gain": {
+  "gain": 2.3,
+  "range": [
+   -6.6,
+   11.2
+  ],
+  "p": 0.6875
+ },
+ "steps": [
+  {
+   "gain": 2.7,
+   "range": [
+    -7.0,
+    12.4
+   ],
+   "p": 0.6875
+  },
+  {
+   "gain": -0.4,
+   "range": [
+    -9.2,
+    8.4
+   ],
+   "p": 0.9375
+  }
+ ],
+ "growth_factor": {
+  "index": null,
+  "range": null,
+  "reading": "the first gain could be luck: needs a larger run"
+ },
+ "broke_off": null,
+ "exam": [
+  {
+   "gravity": [
+    0.5166666666666667,
+    0.5055555555555555
+   ],
+   "cells": [
+    0.5055555555555555,
+    0.425
+   ],
+   "creatures": [
+    0.3888888888888889,
+    0.38055555555555554
+   ]
+  },
+  {
+   "gravity": [
+    0.586111111111111,
+    0.41388888888888886
+   ],
+   "cells": [
+    0.4305555555555555,
+    0.4444444444444445
+   ],
+   "creatures": [
+    0.6222222222222222,
+    0.3861111111111111
+   ]
+  },
+  {
+   "gravity": [
+    0.711111111111111,
+    0.4583333333333333
+   ],
+   "cells": [
+    0.41111111111111115,
+    0.36944444444444446
+   ],
+   "creatures": [
+    0.4527777777777778,
+    0.45555555555555555
+   ]
+  }
+ ],
+ "tiers": [
+  {
+   "gravity": [
+    100,
+    92,
+    46,
+    12,
+    6
+   ],
+   "cells": [
+    89,
+    72,
+    47,
+    20,
+    4
+   ],
+   "creatures": [
+    74,
+    44,
+    32,
+    19,
+    24
+   ]
+  },
+  {
+   "gravity": [
+    97,
+    74,
+    47,
+    21,
+    12
+   ],
+   "cells": [
+    91,
+    68,
+    38,
+    22,
+    0
+   ],
+   "creatures": [
+    88,
+    68,
+    46,
+    23,
+    28
+   ]
+  },
+  {
+   "gravity": [
+    98,
+    84,
+    59,
+    31,
+    21
+   ],
+   "cells": [
+    73,
+    65,
+    41,
+    15,
+    1
+   ],
+   "creatures": [
+    79,
+    58,
+    45,
+    17,
+    28
+   ]
+  }
+ ],
+ "output_tokens_per_job": [
+  48929,
+  45255,
+  46265
+ ],
+ "calls": 84,
+ "failed_calls": 2,
+ "output_tokens": 966436,
+ "list_price_usd": null,
+ "hours_this_run": 0.0,
+ "sha256_of_question_seed": "945459e1a56fdcf1ee21338432f4c70de20706ca37b3b0d570b917d66e2e81db",
+ "sha256_of_private_worlds": {},
+ "finished": "2026-12-26"
+}

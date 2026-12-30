@@ -1,0 +1,564 @@
+line,from,to,kind,place,change
+line1,coach0,coach1,prompt,improve,Add solver advice on inferring rules and generalizing and anytime search and fallbacks
+line1,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 60000 characters
+line1,coach0,coach1,prompt,improve,Show failures in practice order within a size budget plus per-level means and repair advice
+line1,coach0,coach1,prompt,improve,Invite notes before the files and forward them to later requests
+line1,coach0,coach1,prompt,improve,Show a history of all earlier attempts and their scores
+line1,coach0,coach1,prompt,improve,Show files of unusable or dropped drafts with the puzzles gained and lost
+line1,coach0,coach1,prompt,improve,Tell the model how many requests remain and urge caution on the last
+line1,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line1,coach0,coach1,tools,improve,Run a model-written explore.py script locally over all practice puzzles
+line1,coach0,coach1,prompt,improve,Explain how to use explore.py and show what it printed
+line1,coach0,coach1,tools,improve,Rerun failed puzzles locally to capture errors and output and processor time
+line1,coach0,coach1,prompt,improve,Show each local rerun result beside its failed puzzle
+line1,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line1,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line1,coach0,coach1,search,improve,Catch exceptions in a round so the best draft is kept
+line1,coach0,coach1,search,both,Accept replies with Windows line endings or trailing spaces or code fences
+line1,coach0,coach1,search,both,Reject drafts with bad file names or too much code or no solve function
+line1,coach0,coach1,search,rewrite,Allow up to three rewrite calls keeping the last working coach
+line1,coach0,coach1,tools,rewrite,Test each coach draft on a toy world with canned replies
+line1,coach0,coach1,prompt,rewrite,Show unusable coach drafts for repair and report that the toy run passed
+line1,coach1,coach2,prompt,improve,Add advice on simple rules and unseen cases and self-checking answers
+line1,coach1,coach2,prompt,improve,Tell the last request that a substantial improvement is safe
+line1,coach1,coach2,prompt,improve,Ask to group failures by cause and give failures more room
+line1,coach1,coach2,search,improve,Try up to two alternative solvers per reply using spare trials
+line1,coach1,coach2,prompt,improve,Explain how to write alternatives and show losing ones that won somewhere
+line1,coach1,coach2,search,improve,Replace immediate stop at full score with one final review that may tie
+line1,coach1,coach2,prompt,improve,Add review instructions for hardening a full-score draft
+line1,coach1,coach2,tools,improve,Give explore.py the try-out results and alternatives plus a memory limit and more time
+line1,coach1,coach2,prompt,improve,Describe the new explore.py inputs and advise held-out fitting
+line1,coach1,coach2,prompt,improve,Show the latest explore.py source in the next request
+line1,coach1,coach2,search,improve,Accept a reply that contains only explore.py
+line1,coach1,coach2,tools,improve,Rerun up to 40 puzzles locally including solved ones
+line1,coach1,coach2,prompt,improve,Show processor times on solved puzzles
+line1,coach1,coach2,search,both,Accept a final file lacking its end marker if it compiles
+line1,coach1,coach2,tools,rewrite,Extend the toy test to alternatives and explore.py and full scores and trial overuse
+line1,coach2,coach3,prompt,improve,Add advice on targeting the score and checking the clock and choosing likely answers
+line1,coach2,coach3,prompt,improve,Urge use of explore.py and suggest inferring scoring and isolating hypotheses
+line1,coach2,coach3,prompt,improve,After a failed improvement ask the model to recheck assumptions and change approach
+line1,coach2,coach3,prompt,improve,Advise using alternatives to spread risk on the last request
+line1,coach2,coach3,prompt,improve,Show what a dropped draft answered on some puzzles it lost
+line1,coach2,coach3,prompt,improve,Skip oversized puzzles and failures to fit smaller later ones
+line1,coach2,coach3,search,improve,Repeat the review round if the reviewed version is broken
+line1,coach2,coach3,search,rewrite,Stop rewriting when the model answers a working draft without files
+line1,coach2,coach3,prompt,rewrite,Tell the rewriter it may reply without files
+line1,coach2,coach3,tools,rewrite,Add a broken review reply to the toy test
+line1,coach3,coach4,prompt,improve,Advise trusting the better-reasoned version when scores are close
+line1,coach3,coach4,tools,improve,Collect tuned solver files that explore.py writes and allow it on the last request
+line1,coach3,coach4,search,improve,Try tuned versions when spare trials exist and reserve trials for them
+line1,coach3,coach4,prompt,improve,Explain how to let explore.py tune solver parameters
+line1,coach3,coach4,search,improve,Try fewer puzzles per draft to leave trials for alternatives and tuning
+line1,coach3,coach4,tools,improve,Raise the local time budget and cap each script run to what remains
+line1,coach3,coach4,prompt,improve,Show all differing files of a rival draft
+line1,coach3,coach4,tools,rewrite,Add a tuning script to the toy test
+line1,coach4,coach5,prompt,improve,Hold back some puzzles from the first request and report the score gap
+line1,coach4,coach5,search,improve,Let a later changed solve.py replace the best draft on a tie
+line1,coach4,coach5,prompt,improve,Tell the model ties are accepted and to generalize even then
+line1,coach4,coach5,search,improve,Continue reviewing a full-score draft while explore.py yields new evidence
+line1,coach4,coach5,tools,improve,Allow explore.py during reviews but ignore tuned files there
+line1,coach4,coach5,prompt,improve,Ask reviews for stress tests on generated puzzles and suggest the same earlier
+line2,coach0,coach1,prompt,improve,Add solver advice on inferring rules and generalizing and timed search and self-checks
+line2,coach0,coach1,prompt,improve,Show up to 30 practice puzzles within 60000 characters
+line2,coach0,coach1,prompt,improve,Show up to 10 failures spread across levels with per-level means and diagnosis advice
+line2,coach0,coach1,prompt,improve,Summarize every other attempt with puzzles where it beat or trailed the best
+line2,coach0,coach1,prompt,improve,Show the source of the most complementary other attempt and of early unusable drafts
+line2,coach0,coach1,prompt,improve,Give each of the two opening drafts a different emphasis
+line2,coach0,coach1,prompt,improve,Warn the model when it is the last round
+line2,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line2,coach0,coach1,tools,improve,Run a model-written probe.py script locally over all practice puzzles
+line2,coach0,coach1,prompt,improve,Explain how to use probe.py and show its output
+line2,coach0,coach1,search,improve,Request two independent opening drafts in parallel
+line2,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line2,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line2,coach0,coach1,search,improve,Catch exceptions so the best draft found is still returned
+line2,coach0,coach1,search,both,Accept replies with Windows line endings or code fences or a missing end marker
+line2,coach0,coach1,search,both,Reject drafts with bad file names or more than 10 files or 100 KB
+line2,coach0,coach1,search,rewrite,Allow up to three rewrite calls keeping the last working coach
+line2,coach0,coach1,tools,rewrite,Rehearse each coach draft with a fake api and canned replies
+line2,coach0,coach1,prompt,rewrite,Show unusable coach drafts for repair and report that the rehearsal passed
+line2,coach1,coach2,prompt,improve,Tell solvers to measure time with time.process_time
+line2,coach1,coach2,prompt,improve,Ask for notes on rules and guesses in a docstring at the top of solve.py
+line2,coach1,coach2,search,improve,Try up to two alternative settings.py files per reply with spare trials
+line2,coach1,coach2,prompt,improve,Explain alternative settings files and show the losing settings of the best draft
+line2,coach1,coach2,tools,improve,Rerun the winning draft locally on up to 40 puzzles for timings and tracebacks
+line2,coach1,coach2,prompt,improve,Show local timings and tracebacks in the feedback
+line2,coach1,coach2,tools,both,Set child process limits inside the child and add an optional CPU limit
+line2,coach1,coach2,tools,improve,Cap total local work at 400 seconds and skip probes for full-score drafts
+line2,coach1,coach2,prompt,improve,Redirect probe advice from timing toward finding where answers differ
+line2,coach1,coach2,prompt,improve,Compare scores on shown and unshown puzzles and add advice on partial scores
+line2,coach1,coach2,tools,rewrite,Make the rehearsal check that the solver is used and cover settings variants
+line2,coach2,coach3,search,improve,Request two opening drafts only when at least six calls are available
+line2,coach2,coach3,prompt,improve,Leave the first opening draft unsteered and move speed advice into the general instructions
+line2,coach2,coach3,search,improve,Allow up to two settings variants for opening drafts
+line2,coach2,coach3,prompt,improve,After a failed improvement ask the model to question shared assumptions
+line2,coach2,coach3,prompt,improve,Show up to 12 failures and expand the refinement advice
+line2,coach2,coach3,prompt,improve,Always show the files of an unusable draft
+line2,coach2,coach3,tools,improve,Give probes more time and output and run them even for unusable drafts
+line2,coach2,coach3,prompt,improve,Urge more use of probes and explain running solvers in fresh processes
+line2,coach3,coach4,prompt,improve,Add advice on unseen cases and on printing caught errors
+line2,coach3,coach4,prompt,improve,Suggest probes that generate new puzzles and count untested rules
+line2,coach3,coach4,prompt,improve,Tell the last round to close gaps the practice puzzles do not show
+line2,coach3,coach4,prompt,improve,Add refinement advice against special cases
+line2,coach3,coach4,search,improve,Replace immediate stop at full score with up to two review rounds
+line2,coach3,coach4,prompt,improve,Add review instructions for a full-score draft
+line2,coach3,coach4,search,improve,Break ties by fewer local troubles then later round then the main variant
+line2,coach3,coach4,search,improve,Accept a reply that contains only a probe
+line2,coach3,coach4,tools,improve,Also run local checks after the last round and record caught errors
+line2,coach3,coach4,prompt,improve,Show local trouble on puzzles that were solved anyway
+line2,coach3,coach4,search,rewrite,Stop rewriting when a review of an accepted coach returns no files
+line2,coach3,coach4,prompt,rewrite,Tell the rewriter it may reply without files
+line2,coach3,coach4,tools,rewrite,Add a full-score case to the rehearsal and allow it more time
+line2,coach4,coach5,prompt,improve,Advise inferring hidden constants and sending a compact complete reply with solve.py first
+line2,coach4,coach5,prompt,improve,Add refinement advice on partial credit and unused search time
+line2,coach4,coach5,prompt,improve,Suggest fitting constants in probes and demand a solver after a probe-only reply
+line2,coach4,coach5,prompt,improve,Give specific feedback for empty or cut-off or unparsed replies
+line2,coach4,coach5,search,improve,Catch errors per round so the search continues
+line2,coach4,coach5,search,both,Parse file markers more leniently and ignore the quoted template
+line2,coach4,coach5,search,improve,Salvage a solver from a bare fenced code block
+line2,coach4,coach5,search,both,Treat recursion and memory errors during compilation as invalid drafts
+line2,coach4,coach5,prompt,rewrite,Explain to the rewriter how lost calls appear in the job record
+line2,coach4,coach5,prompt,rewrite,Ask for fewer changes after an empty or cut-off rewrite reply
+line3,coach0,coach1,prompt,improve,Add solver advice on inferring rules and timed search and fallbacks and generalizing
+line3,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 60000 characters
+line3,coach0,coach1,prompt,improve,Withhold the last fifth of puzzles and compare scores on shown and unshown ones
+line3,coach0,coach1,prompt,improve,Show up to four failures per level with per-level means and repair advice
+line3,coach0,coach1,prompt,improve,Ask for notes before the files and forward all earlier notes
+line3,coach0,coach1,prompt,improve,Show files of unusable or dropped drafts with the puzzles gained and lost
+line3,coach0,coach1,prompt,improve,Tell the model how many sessions remain and what to check in the last
+line3,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line3,coach0,coach1,tools,improve,Run a model-written probe.py script locally over all practice puzzles
+line3,coach0,coach1,prompt,improve,Explain how to use probe.py and show its source and output
+line3,coach0,coach1,search,improve,Accept a reply that contains only a probe
+line3,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line3,coach0,coach1,search,improve,Stop searching once a draft reaches full marks
+line3,coach0,coach1,search,improve,Survive failed try-outs and empty replies
+line3,coach0,coach1,search,both,Accept replies with Windows line endings or trailing spaces or code fences
+line3,coach0,coach1,search,both,Reject drafts with bad file names or more than 10 files or 100 KB
+line3,coach0,coach1,prompt,rewrite,Advise the rewriter to prefer a few sound changes
+line3,coach0,coach1,search,rewrite,Allow up to three rewrite calls building on the latest compiling draft and keeping the last working one
+line3,coach0,coach1,tools,rewrite,Dry-run each coach draft on a toy job with a stand-in api
+line3,coach0,coach1,prompt,rewrite,Show failed coach drafts for correction and report that the dry run passed
+line3,coach1,coach2,search,improve,Try up to two variants of solve.py per reply with spare trials
+line3,coach1,coach2,prompt,improve,Explain how to write variants and report the losing ones with their source
+line3,coach1,coach2,tools,improve,Measure processor time per puzzle locally for each new best draft
+line3,coach1,coach2,prompt,improve,Show the measured processor times with a caveat about machine speed
+line3,coach1,coach2,prompt,improve,Mention that probes may import solver modules
+line3,coach1,coach2,search,both,Treat exceptions from model calls as empty replies
+line3,coach1,coach2,tools,rewrite,Add a variant case and a trial-limit check to the dry run
+line3,coach2,coach3,prompt,improve,Add advice on working out the scoring and self-checking and unseen cases
+line3,coach2,coach3,prompt,improve,Ask notes to record tried ideas and allow longer notes
+line3,coach2,coach3,tools,improve,Give probes the results of all attempts so far
+line3,coach2,coach3,prompt,improve,Describe the attempts file and encourage probes with isolated tests and more output room
+line3,coach2,coach3,prompt,improve,Show all attempt scores and the combined best and puzzles nobody solved
+line3,coach2,coach3,tools,improve,Detect partial credit and mismatches between exact answers and scores
+line3,coach2,coach3,prompt,improve,Report that scoring evidence in the feedback
+line3,coach2,coach3,prompt,improve,Tell the model a bold attempt risks nothing
+line3,coach2,coach3,search,improve,Swallow errors while building feedback and tolerate odd values in JSON
+line3,coach2,coach3,prompt,rewrite,Clip the job record shown to the rewriter
+line3,coach2,coach3,search,both,Treat any compile exception as an invalid draft
+line3,coach3,coach4,tools,improve,Raise the probe time limit to 120 seconds
+line3,coach3,coach4,prompt,improve,Suggest probes that rebuild the scoring or test on invented puzzles
+line3,coach3,coach4,search,improve,Replace immediate stop at full marks with one final review that may tie
+line3,coach3,coach4,prompt,improve,Add review instructions for a full-marks draft
+line3,coach3,coach4,tools,improve,Also measure timing for full-marks drafts
+line3,coach3,coach4,search,rewrite,Stop rewriting when a review leaves the working coach unchanged
+line3,coach3,coach4,prompt,rewrite,Tell the rewriter it may send no files
+line3,coach3,coach4,tools,rewrite,Repeat the dry run cases with full marks
+line3,coach4,coach5,prompt,improve,Suggest probes that search a whole family of candidate rules
+line3,coach4,coach5,search,improve,Keep reviewing a full-marks draft with probes until a review sends no files
+line3,coach4,coach5,prompt,improve,Invite reviews to send stress-test probes
+line3,coach4,coach5,prompt,improve,After no progress ask for several fresh explanations of the failures
+line3,coach4,coach5,prompt,improve,Suggest combining approaches when the combined best beats any single attempt
+line3,coach4,coach5,search,both,Accept a final file that lacks its end marker
+line4,coach0,coach1,prompt,improve,Add solver advice on generalizing and checking rules and answer form and timed search and fallbacks
+line4,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 60000 characters and explain level order
+line4,coach0,coach1,prompt,improve,Hide the last quarter of puzzles from the first drafts and compare scores on seen and unseen
+line4,coach0,coach1,prompt,improve,Show failures across levels within a size budget with per-level means and repair advice
+line4,coach0,coach1,prompt,improve,Show one other draft with its source and the puzzles it won and lost
+line4,coach0,coach1,prompt,improve,Give the two opening drafts different roles with one acting as sceptic
+line4,coach0,coach1,prompt,improve,Move the reply format instructions to the end of the request
+line4,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line4,coach0,coach1,tools,improve,Run a model-written probe.py script locally over all practice puzzles
+line4,coach0,coach1,prompt,improve,Explain how to use probe.py and show its source and output
+line4,coach0,coach1,tools,improve,Rerun unanswered puzzles locally to tell crashes from slowness
+line4,coach0,coach1,prompt,improve,Show those rerun results in the feedback
+line4,coach0,coach1,search,improve,Request two independent opening drafts in parallel
+line4,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line4,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line4,coach0,coach1,search,improve,Catch exceptions so the best draft found is still returned
+line4,coach0,coach1,search,both,Accept replies with Windows line endings or trailing spaces or code fences
+line4,coach0,coach1,search,both,Reject drafts with bad names or excess size or missing required functions
+line4,coach0,coach1,prompt,rewrite,Advise the rewriter to make few careful changes and watch for overfitting
+line4,coach0,coach1,search,rewrite,Allow up to three rewrite calls ending after one successful review
+line4,coach0,coach1,tools,rewrite,Dry-run each coach draft in a made-up world that executes the solvers
+line4,coach0,coach1,prompt,rewrite,Show unusable coach drafts for correction and report that the dry run passed
+line4,coach1,coach2,prompt,both,Remind the model to close every file with its own END line
+line4,coach1,coach2,search,both,Recover files with missing END lines and avoid literal markers in the coach source
+line4,coach1,coach2,search,both,Treat recursion and memory errors during compilation as invalid drafts
+line4,coach1,coach2,search,improve,Try up to three variants of solve.py per reply with spare trials
+line4,coach1,coach2,prompt,improve,Explain how to write variants and report each variant's score
+line4,coach1,coach2,prompt,improve,Insist that a probe comes with a working solver
+line4,coach1,coach2,prompt,improve,After an empty reply send a shorter request asking for economy
+line4,coach1,coach2,prompt,improve,Show the files of an unusable draft
+line4,coach1,coach2,prompt,improve,Add repair advice to recheck solved puzzles and risk well-founded bold changes
+line4,coach1,coach2,search,improve,Catch errors per round and fall back to a plainer request
+line4,coach1,coach2,search,rewrite,Catch exceptions in rewrite and keep any coach that already passed
+line4,coach2,coach3,prompt,improve,Advise covering every feature the description names
+line4,coach2,coach3,prompt,improve,Ask for notes on established and doubtful rules in a docstring in solve.py
+line4,coach2,coach3,prompt,improve,Give practice puzzles and failures more room and ask to work failures by hand
+line4,coach2,coach3,prompt,improve,Add guidance for the last round
+line4,coach2,coach3,prompt,improve,Keep all earlier probe findings in later requests and recommend probes more strongly
+line4,coach2,coach3,tools,both,Keep twice as much output from local scripts
+line4,coach2,coach3,tools,improve,Also rerun wrong answers and some hard solved puzzles locally
+line4,coach2,coach3,prompt,improve,Introduce the reruns as a place to spot hidden exceptions and slow runs
+line4,coach3,coach4,search,improve,Replace immediate stop at full score with one final review round
+line4,coach3,coach4,prompt,improve,Add review instructions for a full-score draft
+line4,coach3,coach4,search,improve,Let a repair of the best draft win a tie
+line4,coach3,coach4,prompt,improve,List puzzles no version solved and suggest questioning shared assumptions
+line4,coach3,coach4,prompt,improve,Give an example of a short variant built on a shared module
+line4,coach3,coach4,search,improve,Fall back to the plainer request only when building the request failed
+line4,coach4,coach5,prompt,improve,Advise checking answers cheaply before returning them
+line4,coach4,coach5,prompt,improve,Suggest probes that stress the solver on generated puzzles
+line4,coach4,coach5,search,improve,Allow another review round whenever a review ran a probe
+line4,coach4,coach5,prompt,improve,Choose the other draft shown by how much it adds to the best
+line4,coach4,coach5,tools,improve,Detect partial credit and full credit for answers that differ from the given one
+line4,coach4,coach5,prompt,improve,Explain in the feedback what those scoring patterns imply
+line4,coach4,coach5,tools,both,Run local scripts unbuffered in UTF-8 mode
+line4,coach4,coach5,tools,rewrite,Add a second dry-run job with a perfect first draft and a probe and a variant
+line5,coach0,coach1,prompt,improve,Add solver advice on inferring simple rules and anytime search and output format and fallbacks
+line5,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 70000 characters
+line5,coach0,coach1,prompt,improve,Withhold the last quarter of puzzles and compare scores on shown and unshown ones
+line5,coach0,coach1,prompt,improve,Show up to 14 failures across levels with per-level means and diagnosis advice
+line5,coach0,coach1,prompt,improve,Show the most complementary other draft with its source and wins
+line5,coach0,coach1,prompt,improve,Tell the second opening draft to compare approaches for the hardest puzzles
+line5,coach0,coach1,prompt,improve,Warn the last round against risky unverifiable changes
+line5,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line5,coach0,coach1,tools,improve,Run a model-written probe.py script locally over all practice puzzles
+line5,coach0,coach1,prompt,improve,Explain how to use probe.py and show its output
+line5,coach0,coach1,tools,improve,Rerun 16 puzzles per draft locally for timings and tracebacks
+line5,coach0,coach1,prompt,improve,Show local timings and tracebacks in the feedback
+line5,coach0,coach1,search,improve,Request two independent opening drafts in parallel when four calls exist
+line5,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line5,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line5,coach0,coach1,search,improve,Let the later draft win a tie
+line5,coach0,coach1,search,both,Catch exceptions in model calls and try-outs and the search
+line5,coach0,coach1,search,both,Accept replies with Windows line endings or trailing spaces or code fences
+line5,coach0,coach1,search,both,Reject drafts with bad names or excess size or missing required functions
+line5,coach0,coach1,prompt,rewrite,Advise the rewriter to make few well-reasoned changes that fail harmlessly
+line5,coach0,coach1,prompt,rewrite,Describe the toy-world acceptance test in the rewrite instructions
+line5,coach0,coach1,search,rewrite,Build the second rewrite call on the first draft even if it failed and keep only a working one
+line5,coach0,coach1,tools,rewrite,Run each coach draft in a toy world requiring all calls to be used
+line5,coach0,coach1,prompt,rewrite,Show the draft with its test outcome and ask for a revised version
+line5,coach1,coach2,prompt,improve,Ask for docstring notes in solve.py and warn later rounds to treat them as claims
+line5,coach1,coach2,search,improve,Try one variant.py per reply with spare trials
+line5,coach1,coach2,prompt,improve,Explain how to use variant.py including for risky last-round changes
+line5,coach1,coach2,search,improve,Silently drop solver files with disallowed names
+line5,coach1,coach2,search,both,Accept a final file that lacks its end marker
+line5,coach1,coach2,tools,improve,Give probes the variant and more local time and skip diagnosis after the last call
+line5,coach1,coach2,prompt,improve,Keep all probe outputs across rounds and suggest settling several questions per probe
+line5,coach2,coach3,prompt,improve,Add advice on unseen cases and on a signal-based time guard
+line5,coach2,coach3,prompt,improve,Encourage variants more and tell the last round to put bolder ideas there
+line5,coach2,coach3,prompt,improve,Suggest probes that stress the solver on invented puzzles
+line5,coach2,coach3,search,improve,Rescore up to three close contenders with leftover trials at the end
+line5,coach2,coach3,prompt,improve,List the scores of all drafts in order
+line5,coach2,coach3,prompt,improve,Ask refinements to look for unseen cases the draft would get wrong
+line5,coach3,coach4,search,improve,Replace immediate stop at full score with one final review round
+line5,coach3,coach4,prompt,improve,Add review instructions for a full-score draft
+line5,coach3,coach4,prompt,improve,After a round without gain ask the model to test shared assumptions
+line5,coach3,coach4,search,improve,Prefer solve.py over variant.py in a tie within a round
+line5,coach3,coach4,search,improve,Skip duplicate programs when rescoring contenders
+line5,coach3,coach4,prompt,improve,Show the source of an unusable reply
+line5,coach3,coach4,prompt,improve,Show the best other score on each failure
+line5,coach3,coach4,tools,improve,Give probes the real try-out results of the draft and variant
+line5,coach3,coach4,prompt,improve,Describe the results file for probes and warn about repeated solve calls
+line5,coach3,coach4,prompt,improve,Encourage variants that differ where the model is least sure
+line5,coach4,coach5,tools,improve,Run a model-written tune.py that may rewrite variant.py before it is scored
+line5,coach4,coach5,prompt,improve,Explain how to use tune.py and show its output
+line5,coach4,coach5,tools,improve,Raise local time and reserve one script run for the last round
+line5,coach4,coach5,tools,improve,Kill leftover child processes of local scripts
+line6,coach0,coach1,prompt,improve,Add solver advice on inferring general rules and unseen cases and self-checks and timed search
+line6,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 60000 characters
+line6,coach0,coach1,prompt,improve,Withhold the last quarter of puzzles and compare scores on shown and unshown ones
+line6,coach0,coach1,prompt,improve,Show up to eight failures across levels with per-level means and repair advice
+line6,coach0,coach1,prompt,improve,Ask for notes before the files and forward them with each draft
+line6,coach0,coach1,prompt,improve,Summarize every other draft with puzzles gained and lost
+line6,coach0,coach1,prompt,improve,Show the source of rival drafts that won somewhere and the text of unusable replies
+line6,coach0,coach1,prompt,improve,Tell the second opening draft to avoid the obvious approach
+line6,coach0,coach1,prompt,improve,Ask the last session for the most reliable solver
+line6,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line6,coach0,coach1,tools,improve,Run a model-written explore.py script locally over all practice puzzles
+line6,coach0,coach1,prompt,improve,Explain how to use explore.py and show its output
+line6,coach0,coach1,tools,improve,Rerun shown failures locally for tracebacks and processor time
+line6,coach0,coach1,prompt,improve,Show each local rerun beside its failure
+line6,coach0,coach1,search,improve,Request two independent opening drafts in parallel
+line6,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line6,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line6,coach0,coach1,search,improve,Let the later draft win a tie
+line6,coach0,coach1,search,improve,Catch errors per reply and fall back to plain feedback
+line6,coach0,coach1,search,both,Accept replies with Windows line endings or trailing spaces or code fences
+line6,coach0,coach1,search,both,Reject drafts with bad file names or more than 10 files or 100 KB
+line6,coach0,coach1,prompt,rewrite,Advise the rewriter to prefer simple safe changes
+line6,coach0,coach1,search,rewrite,Allow a third rewrite call only if no working coach exists yet
+line6,coach0,coach1,tools,rewrite,Smoke-test each coach draft with a fake api and canned replies
+line6,coach0,coach1,prompt,rewrite,Show the coach draft with its smoke-test verdict and the text of unusable replies
+line6,coach1,coach2,search,improve,Drop the second parallel opening draft
+line6,coach1,coach2,prompt,improve,Drop the instructions for the second opening draft
+line6,coach1,coach2,prompt,improve,Advise printing tracebacks of caught exceptions
+line6,coach1,coach2,search,improve,Try up to three rival options.py files per reply with spare trials
+line6,coach1,coach2,prompt,improve,Explain rival settings and append their measured scores to the notes
+line6,coach1,coach2,search,improve,Try fewer puzzles per draft to leave trials for rival settings
+line6,coach1,coach2,prompt,improve,After a failed improvement ask the model to question shared readings
+line6,coach1,coach2,prompt,improve,Show up to ten failures
+line6,coach1,coach2,tools,improve,Raise the explore.py time limit to 60 seconds
+line6,coach1,coach2,prompt,improve,Ask experiments to isolate tests and avoid repeating what scoring shows
+line6,coach1,coach2,search,both,Accept a final file that lacks its end marker
+line6,coach1,coach2,tools,rewrite,Print caught errors and keep smoke-test output and cover rival settings
+line6,coach1,coach2,prompt,rewrite,Report errors the coach caught itself during a passed smoke test
+line6,coach2,coach3,search,improve,Replace immediate stop at full score with one final review round
+line6,coach2,coach3,prompt,improve,Add review instructions for a full-score draft
+line6,coach2,coach3,tools,improve,Extend local reruns to all tested puzzles in parallel with processor-time clocks
+line6,coach2,coach3,prompt,improve,List the slowest puzzles and the limits of the local runs
+line6,coach2,coach3,tools,improve,Raise the explore.py time limit to 90 seconds
+line6,coach2,coach3,prompt,both,Allow more text for unusable replies
+line6,coach2,coach3,tools,rewrite,Add a full-score case to the smoke test and allow more time
+line6,coach3,coach4,prompt,improve,Advise preferring the simpler rule that agrees with the description
+line6,coach3,coach4,tools,improve,Collect an options.py rewritten by explore.py and try it as a rival even in the last session
+line6,coach3,coach4,prompt,improve,Explain how explore.py can tune options.py including in the last session
+line6,coach3,coach4,prompt,improve,Suggest comparing with a slow exact method and printing findings early
+line6,coach3,coach4,prompt,improve,Ask the last session to recheck its code for slips
+line6,coach3,coach4,prompt,improve,Explain what a gap between shown and unshown scores suggests
+line6,coach3,coach4,prompt,improve,Tell the model to decide sooner after an empty reply
+line6,coach3,coach4,search,both,Clean file names and ignore non-Python files when parsing
+line6,coach3,coach4,search,improve,Salvage a solver from a bare fenced code block
+line6,coach3,coach4,tools,rewrite,Cover tuning in the smoke test
+line6,coach4,coach5,prompt,improve,Add advice on targeting the scoring and enumerating hidden hypotheses
+line6,coach4,coach5,tools,improve,Give explore.py the scored answers of all drafts
+line6,coach4,coach5,prompt,improve,Describe the scored answers file and show each experiment's source
+line6,coach4,coach5,prompt,improve,Tell the model how many sessions remain
+line6,coach4,coach5,prompt,improve,Count a tie as no progress for the stall message
+line7,coach0,coach1,prompt,improve,Add solver advice on inferring general rules and anytime search and fallbacks
+line7,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 60000 characters
+line7,coach0,coach1,prompt,improve,Show as many failures as fit in 24000 characters plus per-level means
+line7,coach0,coach1,prompt,improve,Ask for notes before the files and forward them to the next session
+line7,coach0,coach1,prompt,improve,Show files of unusable or dropped drafts with the puzzles gained and lost
+line7,coach0,coach1,prompt,improve,Tell the model how many rounds remain and what to send in the last
+line7,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line7,coach0,coach1,tools,improve,Run a model-written probe.py locally with all practice puzzles and the draft's results
+line7,coach0,coach1,prompt,improve,Explain how to use probe.py and show its source and output
+line7,coach0,coach1,tools,improve,Rerun the best draft locally to measure processor time and crashes
+line7,coach0,coach1,prompt,improve,Show a timing summary and sample crashes in the feedback
+line7,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line7,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line7,coach0,coach1,search,improve,Let a new draft replace the best on a tie
+line7,coach0,coach1,search,improve,Catch exceptions so the best draft found is still returned
+line7,coach0,coach1,search,both,Accept replies with Windows line endings or code fences or a missing end marker
+line7,coach0,coach1,search,both,Reject bad file names and oversized coaches
+line7,coach0,coach1,prompt,rewrite,Advise the rewriter to make each call count and prefer few sound changes
+line7,coach0,coach1,search,rewrite,Allow up to three rewrite calls ending after one successful review
+line7,coach0,coach1,tools,rewrite,Rehearse each coach draft against a stand-in api that executes solvers
+line7,coach0,coach1,prompt,rewrite,Show unusable coach drafts and report that the rehearsal passed
+line7,coach1,coach2,search,improve,Try up to two variants of solve.py per reply reserving trials for the last round
+line7,coach1,coach2,prompt,improve,Explain how to write variants and report losing ones with their source
+line7,coach1,coach2,prompt,improve,Keep a history of earlier rounds with outcomes and notes and probe output
+line7,coach1,coach2,tools,improve,Raise the probe time limit to 120 seconds
+line7,coach1,coach2,prompt,improve,Suggest probes that rebuild the scoring rule
+line7,coach1,coach2,search,improve,Drop stray badly named files and reject oversized solvers
+line7,coach1,coach2,tools,rewrite,Cover variants and a run without calls in the rehearsal
+line7,coach2,coach3,prompt,improve,Add advice on unseen cases and choosing the simplest reading
+line7,coach2,coach3,prompt,improve,Show practice puzzles up to 90000 characters
+line7,coach2,coach3,prompt,improve,Suggest probes that test the solver on fresh generated puzzles
+line7,coach2,coach3,search,improve,Keep searching after a full score until a review sends no files
+line7,coach2,coach3,prompt,improve,Add review instructions for a full-score draft
+line7,coach2,coach3,search,improve,Replace a broken solve.py with a sound variant
+line7,coach2,coach3,prompt,improve,Encourage variants more freely and show more of their source
+line7,coach2,coach3,tools,rewrite,Add a rehearsal case where the first solver is perfect
+line7,coach2,coach3,prompt,rewrite,Tell the rewriter it may reply without files
+line7,coach3,coach4,prompt,improve,Warn against rules and constants resting on one or two examples
+line7,coach3,coach4,prompt,improve,Ask notes to say how many examples support each rule
+line7,coach3,coach4,prompt,improve,Hold back a quarter of puzzles in the first round and report the score gap
+line7,coach3,coach4,prompt,improve,List puzzles no version solved and puzzles where another version did better
+line7,coach3,coach4,prompt,improve,Add more careful guidance for the last round
+line7,coach3,coach4,prompt,improve,Say that solve.py wins ties among variants
+line7,coach3,coach4,prompt,improve,Skip oversized failures to fit shorter ones
+line7,coach3,coach4,search,both,Treat exceptions from model calls as empty replies
+line7,coach4,coach5,prompt,improve,Advise maximizing partial credit when the full answer is out of reach
+line7,coach4,coach5,tools,improve,Give probes every distinct scored answer from all versions
+line7,coach4,coach5,prompt,improve,Describe that file of scored answers in the probe instructions
+line7,coach4,coach5,search,improve,Allow up to four variants in the last round
+line7,coach4,coach5,prompt,improve,Advise splitting safe and doubtful changes across last-round variants and reconciling winners
+line7,coach4,coach5,prompt,improve,Show the score beside each failure
+line8,coach0,coach1,prompt,improve,Add solver advice on checking rules and generalizing and fallbacks and anytime search
+line8,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 60000 characters
+line8,coach0,coach1,prompt,improve,Withhold the last fifth of puzzles and report scores on unshown ones
+line8,coach0,coach1,prompt,improve,Show failures rotating across levels within 30000 characters with repair advice
+line8,coach0,coach1,prompt,improve,Ask for notes before the files and forward them with each attempt
+line8,coach0,coach1,prompt,improve,List every attempt with its score and per-level means
+line8,coach0,coach1,prompt,improve,Show the source of the strongest rival and of unusable drafts
+line8,coach0,coach1,prompt,improve,Give the two opening drafts different slants
+line8,coach0,coach1,prompt,improve,Tell the last round that the better program is kept
+line8,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line8,coach0,coach1,tools,improve,Run a model-written probe.py script locally over all practice puzzles
+line8,coach0,coach1,prompt,improve,Explain how to use probe.py and show its output
+line8,coach0,coach1,search,improve,Accept a reply that contains only a probe
+line8,coach0,coach1,tools,improve,Rerun up to 20 failed puzzles locally for processor time and exceptions
+line8,coach0,coach1,prompt,improve,Show local timing and exceptions beside each failure
+line8,coach0,coach1,search,improve,Request two independent opening drafts in parallel when four calls exist
+line8,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line8,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line8,coach0,coach1,search,improve,Let the latest draft win a tie
+line8,coach0,coach1,search,improve,Catch errors per call and reply and give up after three failed calls
+line8,coach0,coach1,search,both,Accept replies with code fences or stray whitespace or a missing end marker
+line8,coach0,coach1,search,both,Reject drafts with bad names or excess size or missing required functions
+line8,coach0,coach1,search,rewrite,Allow up to three rewrite calls keeping the last working coach
+line8,coach0,coach1,tools,rewrite,Test each coach draft on a toy job with a pretended api
+line8,coach0,coach1,prompt,rewrite,Show unusable coach drafts for correction and report that the toy job passed
+line8,coach1,coach2,prompt,improve,Add advice on general rules and clock checks and inferring hidden facts
+line8,coach1,coach2,search,improve,Try variants declared by a VARIANT constant in solve.py with spare trials
+line8,coach1,coach2,prompt,improve,Explain how to declare variants and report how each scored
+line8,coach1,coach2,search,improve,Size the tested subset in whole level groups leaving trials for variants
+line8,coach1,coach2,prompt,improve,Take the withheld puzzles from the tested subset
+line8,coach1,coach2,tools,improve,Raise the probe time limit to 80 seconds
+line8,coach1,coach2,tools,improve,Also time a few hard solved puzzles locally
+line8,coach1,coach2,prompt,improve,Show processor times on those solved puzzles
+line8,coach1,coach2,prompt,improve,Ask the last round to recheck its code
+line8,coach1,coach2,search,rewrite,Stop rewriting when a review of a working coach returns no files
+line8,coach1,coach2,prompt,rewrite,Tell the rewriter it may reply KEEP
+line8,coach1,coach2,tools,rewrite,Cover variants in the toy test
+line8,coach2,coach3,prompt,improve,Allow fitting world constants and advise self-checking answers
+line8,coach2,coach3,tools,improve,Give probes the results of all attempts and more time
+line8,coach2,coach3,prompt,improve,Describe the results file and suggest inferring partial credit
+line8,coach2,coach3,tools,improve,Collect a tuned.py written by the probe
+line8,coach2,coach3,search,improve,Reserve one variant trial to try the tuned version
+line8,coach2,coach3,prompt,improve,Explain how a probe can fit constants into tuned.py
+line8,coach2,coach3,search,improve,Use leftover trials for a play-off between the two best drafts on untested puzzles
+line8,coach2,coach3,tools,improve,Measure timing only when the new draft is the best
+line8,coach2,coach3,prompt,improve,Explain that lower scores on unshown puzzles suggest overfitting
+line8,coach2,coach3,tools,rewrite,Add a larger toy job and cover probes and tuning
+line8,coach3,coach4,prompt,improve,Advise maximizing expected score and combining complementary methods
+line8,coach3,coach4,prompt,improve,Favor probes that count how many puzzles each hypothesis explains
+line8,coach3,coach4,search,improve,Try a perfect draft once on additional practice puzzles
+line8,coach3,coach4,search,improve,Replace immediate stop at full score with one final review round
+line8,coach3,coach4,prompt,improve,Add review instructions for a full-score draft
+line8,coach3,coach4,prompt,improve,Add comparisons between attempts and list puzzles nobody solved
+line8,coach3,coach4,prompt,improve,After a failed improvement ask for another cause
+line8,coach3,coach4,prompt,improve,Prioritize the costliest cause and suggest combining rival methods
+line8,coach3,coach4,tools,improve,Find answers that earned full score despite differing from the given one
+line8,coach3,coach4,prompt,improve,Show examples of such answers in the feedback
+line8,coach3,coach4,tools,rewrite,Add a full-score case to the toy test
+line8,coach4,coach5,tools,improve,Screen up to 12 variants locally by exact match when that predicts full score
+line8,coach4,coach5,search,improve,Send the locally best-ranked variants to the real scorer
+line8,coach4,coach5,prompt,improve,Explain local screening and report the exact-match counts
+line8,coach4,coach5,tools,improve,Compare answers with tolerance for rounding
+line8,coach4,coach5,tools,improve,Adjust the local time budget and probe limit
+line8,coach4,coach5,tools,rewrite,Allow the toy test 150 seconds
+line9,coach0,coach1,prompt,improve,Add solver advice on inferring simple general rules and output format and timed search
+line9,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 70000 characters labeled by level
+line9,coach0,coach1,prompt,improve,Show up to 14 failures including hard ones with per-level means and repair advice
+line9,coach0,coach1,prompt,improve,Show the latest other attempt with its scores and source
+line9,coach0,coach1,prompt,improve,Give the two opening drafts different roles
+line9,coach0,coach1,prompt,improve,Move the reply format to the end and ask for short written analysis
+line9,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line9,coach0,coach1,tools,improve,Run a model-written probe.py script locally over all practice puzzles
+line9,coach0,coach1,prompt,improve,Explain how to use probe.py and show all earlier probes and outputs
+line9,coach0,coach1,tools,improve,Time the best draft locally on five puzzles and rerun unanswered ones
+line9,coach0,coach1,prompt,improve,Show local timings and rerun output in the feedback
+line9,coach0,coach1,search,improve,Request two independent opening drafts in parallel
+line9,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line9,coach0,coach1,search,improve,Stop searching once a draft reaches the full score
+line9,coach0,coach1,search,improve,Let the later attempt win a tie
+line9,coach0,coach1,search,improve,Catch exceptions per round and keep asking even when trials run out
+line9,coach0,coach1,search,both,Accept replies with code fences or stray whitespace or a missing end marker
+line9,coach0,coach1,search,both,Drop badly named files and reject oversized or incomplete coaches
+line9,coach0,coach1,search,rewrite,Allow up to three rewrite calls building on even broken drafts and ending after a successful review
+line9,coach0,coach1,tools,rewrite,Smoke-test each coach draft with a fake api unless the current coach fails it too
+line9,coach0,coach1,prompt,rewrite,Show broken coach drafts with their problem and report that the smoke test passed
+line9,coach1,coach2,prompt,improve,Advise handling cases no practice puzzle shows
+line9,coach1,coach2,search,improve,Try up to three variants of solve.py per reply sharing spare trials evenly
+line9,coach1,coach2,prompt,improve,Explain variants and show a diff of each against the main solver
+line9,coach1,coach2,search,improve,Do not let variants win ties
+line9,coach1,coach2,prompt,improve,List the outcome of every attempt in order
+line9,coach1,coach2,prompt,improve,Show the other attempt that adds most to the best instead of the latest
+line9,coach1,coach2,prompt,improve,Add repair advice on partial scores and safe bold changes
+line9,coach1,coach2,tools,improve,Cap total local time and give probes and timing more room
+line9,coach1,coach2,prompt,improve,Suggest probes that fit constants or print intermediate steps
+line9,coach1,coach2,tools,rewrite,Cover variants in the smoke test
+line9,coach2,coach3,prompt,improve,Tell solvers to measure time relative to the start of solve
+line9,coach2,coach3,tools,improve,Collect solver files written by the probe and allow probes in the last round
+line9,coach2,coach3,search,improve,Score the probe-written version before variants and build variants on the winner
+line9,coach2,coach3,prompt,improve,Explain how a probe can choose settings and write solver files
+line9,coach2,coach3,prompt,improve,Add practical guidance on probe limits and isolated tests
+line9,coach2,coach3,tools,improve,Raise probe time and make local clocks show processor time
+line9,coach2,coach3,search,improve,Replace immediate stop at full score with one review round
+line9,coach2,coach3,prompt,improve,Add review instructions for a full-score draft
+line9,coach2,coach3,prompt,improve,Show the last unusable attempt when no draft works
+line9,coach2,coach3,search,improve,Reject oversized solvers
+line9,coach2,coach3,tools,rewrite,Add broken replies and full scores and probe-written files to the smoke test
+line9,coach3,coach4,search,improve,Drop the second parallel opening draft
+line9,coach3,coach4,prompt,improve,Replace the two opening roles with one combined task for the first solver
+line9,coach3,coach4,prompt,improve,Ask for notes before the files and show all earlier notes
+line9,coach3,coach4,tools,improve,Give probes the official results of all attempts
+line9,coach3,coach4,prompt,improve,Describe that results file in the probe instructions
+line9,coach3,coach4,search,improve,Accept replies with only a probe or variants by rescoring the base files
+line9,coach3,coach4,prompt,improve,Add advice for low scores and for rounds without progress
+line9,coach3,coach4,prompt,improve,Ask repairs to fix every cause found in one round
+line9,coach3,coach4,tools,rewrite,Cover probe-only replies in the smoke test
+line9,coach4,coach5,prompt,improve,Add advice on why scores drop on new puzzles
+line9,coach4,coach5,tools,improve,Raise probe and total local time and describe each best draft only once
+line9,coach4,coach5,prompt,improve,Suggest probes that test on newly made puzzles including during review
+line9,coach4,coach5,prompt,improve,Tell the last round to separate sure from doubtful corrections and recheck code
+line9,coach4,coach5,prompt,improve,Insist that corrections be general rules
+line9,coach4,coach5,search,improve,Keep reviewing a perfect draft until a review changes nothing
+line9,coach4,coach5,search,improve,Reuse earlier results for identical files
+line9,coach4,coach5,prompt,improve,List puzzles no attempt solved
+line9,coach4,coach5,prompt,improve,Show the latest unusable reply for repair even beside a working draft
+line9,coach4,coach5,prompt,improve,Also list where the best draft beat the other attempt
+line9,coach4,coach5,prompt,improve,Expand the stall advice to test shared assumptions
+line9,coach4,coach5,tools,rewrite,Add a broken later reply to the smoke test
+line10,coach0,coach1,prompt,improve,Add solver advice on inferring rules and answer form and self-checks and timed search and generalization
+line10,coach0,coach1,prompt,improve,Show as many practice puzzles as fit in 70000 characters labeled by level
+line10,coach0,coach1,prompt,improve,Show up to 15 failures across levels with per-level means and repair advice
+line10,coach0,coach1,prompt,improve,Ask for notes before the files and forward them with each attempt
+line10,coach0,coach1,prompt,improve,Summarize every other attempt with the puzzles where it did better
+line10,coach0,coach1,prompt,improve,Show the source of the strongest rival and of unusable replies
+line10,coach0,coach1,prompt,improve,Give the two opening drafts different emphases
+line10,coach0,coach1,prompt,improve,Tell the last session to send a finished solver
+line10,coach0,coach1,prompt,improve,Add review advice for a draft that solves all practice puzzles
+line10,coach0,coach1,prompt,both,Clip long texts in requests keeping their start and end
+line10,coach0,coach1,tools,improve,Run a model-written probe.py script locally over all practice puzzles
+line10,coach0,coach1,prompt,improve,Explain how to use probe.py and show its output
+line10,coach0,coach1,search,improve,Accept a probe-only reply once a draft exists
+line10,coach0,coach1,search,improve,Request two independent opening drafts in parallel
+line10,coach0,coach1,search,improve,Try drafts on a subset of puzzles so trials last for every call
+line10,coach0,coach1,search,improve,Let the later attempt win a tie
+line10,coach0,coach1,search,improve,Catch exceptions so the best draft found is still returned
+line10,coach0,coach1,search,both,Accept replies with code fences or stray whitespace and unterminated solver files
+line10,coach0,coach1,search,both,Drop badly named solver files and reject badly named or oversized coaches
+line10,coach0,coach1,prompt,rewrite,Advise the rewriter to prefer a few sound changes
+line10,coach0,coach1,tools,rewrite,Dry-run each coach draft against a fake api
+line10,coach0,coach1,prompt,rewrite,Show unusable coach drafts for repair and report that the dry run passed
+line10,coach1,coach2,tools,improve,Rerun each draft locally to record time and crashes and printed output per puzzle
+line10,coach1,coach2,prompt,improve,Show local run details and ask solvers to print diagnostics
+line10,coach1,coach2,prompt,improve,Tell solvers to start their clock inside solve
+line10,coach1,coach2,prompt,improve,Redirect probe advice toward counting how often each rule holds
+line10,coach1,coach2,prompt,improve,Add repair advice to distrust notes and recheck solved puzzles and give failures more room
+line10,coach1,coach2,search,improve,Accept probe-only replies even before any draft exists
+line10,coach1,coach2,search,improve,Let any solver file end at the next file header
+line10,coach1,coach2,tools,both,Run local scripts unbuffered
+line10,coach1,coach2,tools,rewrite,Cover probes in the dry run and require more than one try-out
+line10,coach2,coach3,search,improve,Try up to six alternative constant settings per reply greedily with spare trials
+line10,coach2,coach3,prompt,improve,Explain how to declare switches and report the result of each
+line10,coach2,coach3,search,improve,Try fewer puzzles per draft to leave trials for switches
+line10,coach2,coach3,search,improve,Catch errors per reply so the search continues
+line10,coach2,coach3,tools,rewrite,Cover switches in the dry run and allow more time
+line10,coach3,coach4,prompt,improve,Advise working out what partial credit rewards and maximizing it
+line10,coach3,coach4,search,improve,Spend leftover trials at the end on settings that were not tried
+line10,coach3,coach4,search,improve,Find constants by parsing the code and skip settings already in place
+line10,coach3,coach4,prompt,improve,Show a better answer from another attempt beside each failure
+line10,coach3,coach4,prompt,improve,Suggest running both rival methods and returning the better answer
+line10,coach4,coach5,tools,improve,Run probes after scoring and give them all scored answers so far
+line10,coach4,coach5,prompt,improve,Describe the scores file and suggest fitting scoring formulas
+line10,coach4,coach5,tools,improve,Cap total local work at 400 seconds
+line10,coach4,coach5,tools,improve,Tally scores for answers equal to and different from the example answers
+line10,coach4,coach5,prompt,improve,Report that tally in the feedback
+line10,coach4,coach5,tools,rewrite,Fail the dry run when improve catches an internal error

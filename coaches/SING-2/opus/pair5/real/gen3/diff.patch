@@ -1,0 +1,144 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -3,6 +3,7 @@
+ improve(): two independent drafts, then refinements of the best one. Every refinement sees the failures with
+ tracebacks and timings, the draft that complements the best one, and the output of the model's own probe scripts.
+ A reply may hold a second version of solve.py (variant.py): trials are plentiful and calls are not, so both are scored.
++Trials left at the end score the close contenders again, so that luck decides less.
+ rewrite(): draft the next improver, run it in a toy world, look it over with the outcome, return what works.
+ """
+ 
+@@ -25,6 +26,8 @@
+ LOCAL_SECONDS = 380.0  # total for local runs in improve()
+ PROBE_SECONDS = 40
+ PROBE_CHARS = 8000
++CLOSE = 0.05  # drafts this close to the best one are scored again at the end
++CONTENDERS = 3
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -52,8 +55,13 @@
+   that always holds a valid answer and stops at about 1.5 seconds.
+ - If several readings of a rule fit, choose the simplest that fits all the examples.
+ - Never store practice answers or special-case practice puzzles: only new puzzles count.
++- New puzzles will contain cases and combinations that the practice puzzles do not show. Handle everything the
++  description allows, also larger sizes and rare features, and do not tune constants to a few examples.
+ - Return exactly the type and format of the example answers. Wrap risky parts so that an exception still
+   leads to a sensible best guess rather than no answer.
++- If any part could run long, check the clock inside its inner loops. As a last guard you may use
++  signal.setitimer(signal.ITIMER_PROF, 1.7) with a SIGPROF handler that raises an exception of your own, derived from
++  BaseException, which solve() catches to return the best answer held so far. Set it up inside try/except.
+ - Begin solve.py with a docstring of at most 40 lines for whoever improves it next, who will not see your
+   reasoning: the rules and the evidence for each, what is still in doubt, and what was tried and did not work.
+   Keep it true and up to date.
+@@ -62,10 +70,11 @@
+ """
+ 
+ VARIANT = """
+-Optional: if you are torn between two readings of a rule or two methods, add one extra file, variant.py. It is a
+-complete alternative to solve.py, also defines solve(puzzle), and is run in its place with the same other files (so put
+-long shared code in a module of its own, and never import solve from it). Both are scored on the practice puzzles and
+-the better one is kept. Put the version you trust most in solve.py.
++Optional, and recommended whenever you are torn between two readings of a rule or two methods: add one extra file,
++variant.py. It is a complete alternative to solve.py, also defines solve(puzzle), and is run in its place with the same
++other files (so put long shared code in a module of its own, and never import solve from it). Both are scored on the
++practice puzzles and the better one is kept, so it is a second chance at no cost. Put the version you trust most in
++solve.py.
+ """
+ 
+ PROBE = """
+@@ -74,9 +83,15 @@
+ list of ALL practice puzzles as {"id", "puzzle", "answer"}), and what it prints, up to 8000 characters, is shown in the
+ next request for a better version. Use it to test what you are unsure of: competing readings of a rule, statistics, where
+ the solver's model disagrees with the known answers. Requests are few, so let one run settle several questions: try all
+-plausible readings or settings and print how many practice puzzles each one explains. Keep it short and label its output
+-so that a reader who has not seen the script understands it. Print the most important results first, catch exceptions
+-per question, and mind the time if it calls a slow solver.
++plausible readings or settings and print how many practice puzzles each one explains. If the rules seem settled, use it
++to stress the solver instead: puzzles altered or made up by the script, checked for exceptions, running time, or against
++a slow but certain method. Keep it short and label its output so that a reader who has not seen the script understands
++it. Print the most important results first, catch exceptions per question, and mind the time if it calls a slow solver.
++"""
++
++LAST = """
++This is the last version that will be written, so avoid risky changes that you cannot verify in solve.py. Put a bolder
++version, if you have one, in variant.py: the better of the two is kept, and earlier drafts are kept if both are worse.
+ """
+ 
+ ANGLES = [
+@@ -209,7 +224,13 @@
+         refine(files, world, practice, api, drafts)
+     except Exception:
+         traceback.print_exc()  # whatever went wrong, the best draft so far still counts
+-    return best_of(drafts)["files"] if drafts else files
++    if not drafts:
++        return files
++    try:
++        return confirm(drafts, api)["files"]
++    except Exception:
++        traceback.print_exc()
++        return best_of(drafts)["files"]
+ 
+ 
+ def refine(files, world, practice, api, drafts):
+@@ -232,11 +253,7 @@
+         if notes:
+             text += "\n\n" + "\n".join(notes)
+         text += "\n" + VARIANT
+-        if api.calls_left > count:
+-            text += PROBE
+-        else:
+-            text += ("\nThis is the last version that will be written, so avoid risky changes that you cannot verify, "
+-                     "or put them in variant.py.")
++        text += PROBE if api.calls_left > count else LAST
+         replies = ask(api, [text + ANGLES[n] for n in range(count)])
+         base = best_of(drafts)["files"] if drafts else files
+         notes = []
+@@ -292,6 +309,26 @@
+     return None
+ 
+ 
++def confirm(drafts, api):
++    """The best draft, after spare trials have scored the close contenders again.
++
++    Scores of solvers that search against the clock or at random vary from run to run."""
++    best = best_of(drafts)
++    ids = list(best["scores"])
++    ranked = sorted(enumerate(drafts), key=lambda d: (round(d[1]["score"], 6), d[0]), reverse=True)
++    close = [d for _, d in ranked if d["score"] >= best["score"] - CLOSE]
++    close = close[:min(CONTENDERS, api.trials_left // len(ids))]  # as many as the trials allow, best first
++    if len(close) < 2:
++        return best
++    means = []
++    for d in close:
++        report = api.try_out(d["files"], ids)
++        again = sum(r.get("score") or 0.0 for r in report["results"]) / len(ids)
++        means.append((d["score"] + again) / 2)
++    top = max(range(len(close)), key=lambda k: (round(means[k], 6), -k))  # in a tie the earlier ranking holds
++    return close[top]
++
++
+ def ask(api, prompts):
+     try:
+         if len(prompts) == 1:
+@@ -353,6 +390,9 @@
+     scores, local = best["scores"], best["local"]
+     parts = [f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1 on {len(scores)} practice puzzles. "
+              "Write a better version of it. The draft:", show(best["files"])]
++    if len(drafts) > 1:
++        parts.append("Scores of all drafts, in the order they were written: "
++                     + ", ".join(f"{d['score']:.3f}" for d in drafts))
+     unseen = [s for i, s in scores.items() if i not in shown]
+     if unseen:
+         parts.append(f"Mean on the puzzles printed above: {mean(s for i, s in scores.items() if i in shown)}; "
+@@ -397,7 +437,9 @@
+     parts.append("\nFind the cause behind the failures before you write: a rule misread, a case not handled, too weak a "
+                  "search, or too little time. Trace at least one failure by hand. Fix causes, not single puzzles, and keep "
+                  "what already works. If the approach itself is the limit, replace it. The notes in a draft's docstring are "
+-                 "claims, not facts: where the failures contradict them, trust the failures.")
++                 "claims, not facts: where the failures contradict them, trust the failures. New puzzles usually score lower "
++                 "than these, so also look for cases that the description allows and the draft would get wrong, although no "
++                 "practice puzzle shows them.")
+     return "\n".join(parts)
+ 
+ 

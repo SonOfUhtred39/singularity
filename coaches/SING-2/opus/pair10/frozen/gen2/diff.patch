@@ -1,0 +1,311 @@
+--- gen1/improve.py
++++ gen2/improve.py
+@@ -1,8 +1,9 @@
+ """An improver of programs.
+ 
+ improve() builds a solver for a world: two independent drafts side by side, then refinements of the best one. Every
+-request carries the evidence so far: scores by level, failures, notes of earlier sessions, and the output of an
+-optional probe.py, a script the model may send along to test its ideas on all practice puzzles.
++request carries the evidence so far: scores by level, failures with processor time and errors, notes of earlier
++sessions, and the output of an optional probe.py, a script the model may send along to test its ideas on all practice
++puzzles. A reply may also hold alt_solve.py, a rival version that is scored with try-outs that would go unused.
+ rewrite() writes the next improver, and runs each candidate against a fake api before trusting it.
+ """
+ 
+@@ -29,6 +30,9 @@
+ PROBE = "probe.py"
+ PROBE_SECONDS = 60
+ PROBE_CHARS = 8_000
++ALT = "alt_solve.py"
++MEASURE_SECONDS = 90  # for all puzzles together; done at most once per refinement
++SLOW = 1.6  # processor seconds that come too close to the limit
+ SCRIPT_MEMORY = 700 * 1024 * 1024  # a script that takes more must not bring down the improver
+ SCRIPT_OUTPUT = 50 * 1024 * 1024
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+@@ -57,6 +61,8 @@
+ - Return answers in the same form and types as in the examples. An example answer may be one of several good
+   ones, or the only one accepted: judge which from the description and the scores.
+ - If the rules allow it, let the program check its own answer against them before returning it.
++- Scores between 0 and 1 usually mean partial credit. Work out what earns it, and make the program aim for
++  that very quantity, also when it cannot find a perfect answer.
+ - If the answer needs search, choose an algorithm that copes with the hardest level, keep the best valid answer
+   found so far, and stop by the clock at about 1.4 seconds in all. Guard risky parts with try/except so
+   that a crash still yields a sensible answer.
+@@ -66,14 +72,26 @@
+ changed and why, and what to try next. A later session sees these notes but nothing else of your thinking.
+ 
+ {FORM}
++
++You may also send a file {ALT}: a second version of solve.py that is scored on the practice puzzles on its own, in
++the place of solve.py and next to the same other files. The better of the two is kept, and later sessions see both
++scores. Use it when you are torn between two readings of the rules or two methods. It must define solve(puzzle) and
++must not import solve. Say in the notes how the two differ. Leave it out if you have no real doubt.
+ """
+ 
+ PROBING = f"""
+ You may also send a file {PROBE}, which is not part of the solver. It is run once, for at most
+ {PROBE_SECONDS} seconds, in a directory with your solver files and practice.json, a list of all practice puzzles as
+ {{"id", "puzzle", "answer"}}. The next session sees the last {PROBE_CHARS} characters it prints. Use it to test
+-rival hypotheses on all practice puzzles, to compare with the known answers, or to time the solver. Print compactly.
++rival hypotheses on all practice puzzles, or to compare with the known answers. Print compactly, the most telling
++results last. The time the solver takes is measured anyway.
+ Send it in addition to a complete solver, not instead of one.
++"""
++
++LAST = f"""
++
++This is the last session, so send a finished solver and no {PROBE}. If you have a promising but risky change, put the
++safe version in solve.py and the risky one in {ALT}: both are scored, and the better one is final.
+ """
+ 
+ ANGLES = [
+@@ -135,13 +153,22 @@
+         if not state["attempts"] and not note and calls >= 3:
+             replies = api.ask_many([request + probing + angle for angle in ANGLES]) or []
+         else:
++            if state["best"] and "measured" not in state["best"]:
++                state["best"]["measured"] = measure(state["best"]["files"], tested)
+             standing = describe(state, tested, shown) if state["best"] else ANGLES[0]
+-            last = "" if calls > 1 else "\n\nThis is the last session, so send a finished solver and no experiments."
++            last = "" if calls > 1 else LAST
+             replies = [api.ask(request + probing + standing + note + last)]
+         note = ""
+-        for reply in replies:
++        for k, reply in enumerate(replies):
+             changed = solver_files(reply or "")
+             probe = changed.pop(PROBE, None)
++            alt = changed.pop(ALT, None)
++            notes = notes_of(reply)
++            if alt is not None and check({ALT: alt}):
++                alt = None  # a broken alternative must not cost the main version
++            if alt is not None and check(changed) and not check({**changed, "solve.py": alt}):
++                changed["solve.py"], alt = alt, None  # nor a broken or missing main version the alternative
++                notes = f"(Its solve.py was missing or broken, so {ALT} took its place.)\n{notes}"
+             problem = check(changed)
+             if problem and not (probe and not changed and state["best"]):
+                 note += unusable(reply, changed, problem)
+@@ -149,17 +176,26 @@
+             draft = {**base, **changed}
+             output = run_probe(draft, probe, practice) if probe and api.calls_left > 0 else ""
+             if not changed:  # only an experiment
+-                note += f"\n\nAN EXPERIMENT\nNotes: {notes_of(reply)}\nIt printed:\n{output}"
++                note += f"\n\nAN EXPERIMENT\nNotes: {notes}\nIt printed:\n{output}"
+                 continue
+             if api.trials_left < len(tested):
+                 break
+-            report = api.try_out(draft, [p["id"] for p in tested])
+-            scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+-            attempt = {"files": draft, "scores": scores, "report": report, "notes": notes_of(reply),
+-                       "probe": output, "score": sum(scores.values()) / len(tested)}
+-            state["attempts"].append(attempt)
+-            if state["best"] is None or attempt["score"] >= state["best"]["score"]:
+-                state["best"] = attempt
++            try_draft(draft, notes, output, tested, api, state)
++            ahead = len(replies) - k - 1 + api.calls_left  # main versions that still need their try-outs
++            if alt is not None and api.trials_left >= len(tested) * (1 + ahead):
++                notes = f"(This is the {ALT} of its session, now in the place of solve.py.)\n{notes}"
++                try_draft({**draft, "solve.py": alt}, notes, "", tested, api, state, rival=True)
++
++
++def try_draft(draft, notes, output, tested, api, state, rival=False):
++    report = api.try_out(draft, [p["id"] for p in tested])
++    scores = {r["id"]: r["score"] or 0 for r in report["results"]}
++    attempt = {"files": draft, "scores": scores, "report": report, "notes": notes, "probe": output,
++               "score": sum(scores.values()) / len(tested)}
++    state["attempts"].append(attempt)
++    best = state["best"]
++    if best is None or attempt["score"] > best["score"] or (attempt["score"] == best["score"] and not rival):
++        state["best"] = attempt
+ 
+ 
+ def unusable(reply, changed, problem):
+@@ -180,6 +216,8 @@
+ def notes_of(reply):
+     return clip(re.split(r"^=== FILE: ", reply or "", maxsplit=1, flags=re.M)[0].strip(), 4000) or "(none)"
+ 
++
++# ---------------------------------------------------------------- running things here
+ 
+ def run_probe(draft, probe, practice):
+     folder = tempfile.mkdtemp(prefix="probe_")
+@@ -192,6 +230,75 @@
+         return f"the probe could not be run: {exc!r}"
+     finally:
+         shutil.rmtree(folder, ignore_errors=True)
++
++
++MEASURE = '''\
++import json
++import subprocess
++import sys
++from concurrent.futures import ThreadPoolExecutor
++
++CHILD = """
++import json, sys, time, traceback
++try:
++    import resource
++    resource.setrlimit(resource.RLIMIT_CPU, (2, 3))
++except Exception:
++    pass
++clock = time.process_time
++time.monotonic = time.perf_counter = time.time = clock
++error = ""
++try:
++    with open("measure_puzzles.json", encoding="utf-8") as f:
++        puzzle = json.load(f)[int(sys.argv[1])]
++    import solve
++    solve.solve(puzzle)
++except BaseException:
++    error = traceback.format_exc()[-600:]
++print()
++print(json.dumps([clock(), error]))
++"""
++
++
++def run(n):
++    try:
++        done = subprocess.run([sys.executable, "-c", CHILD, str(n)], stdin=subprocess.DEVNULL,
++                              capture_output=True, text=True, errors="replace", timeout=10)
++    except subprocess.TimeoutExpired:
++        return [n, None, "did not end"]
++    try:
++        seconds, error = json.loads(done.stdout.strip().splitlines()[-1])
++        return [n, seconds, error]
++    except Exception:
++        return [n, None, f"stopped without an answer, exit code {done.returncode}, probably out of time"]
++
++
++with open("measure_puzzles.json", encoding="utf-8") as f:
++    count = len(json.load(f))
++with open("measured.txt", "w", encoding="utf-8") as out, ThreadPoolExecutor(2) as pool:
++    for row in pool.map(run, range(count)):
++        print(json.dumps(row), file=out, flush=True)
++'''
++
++
++def measure(files, tested):
++    """Run a solver here on every tested puzzle. Returns {id: (processor seconds or None, error)}, maybe not all."""
++    folder = tempfile.mkdtemp(prefix="measure_")
++    measured = {}
++    try:
++        write_files(folder, {**files, "measure_main.py": MEASURE})
++        with open(os.path.join(folder, "measure_puzzles.json"), "w", encoding="utf-8") as f:
++            json.dump([p["puzzle"] for p in tested], f)
++        run_script(folder, "measure_main.py", MEASURE_SECONDS)
++        with open(os.path.join(folder, "measured.txt"), encoding="utf-8") as f:
++            for line in f:
++                n, seconds, error = json.loads(line)
++                measured[tested[n]["id"]] = (seconds, error)
++    except Exception as exc:  # these are extras; go on with what there is
++        print(f"measuring stopped early: {exc!r}")
++    finally:
++        shutil.rmtree(folder, ignore_errors=True)
++    return measured
+ 
+ 
+ def write_files(folder, files):
+@@ -273,6 +380,7 @@
+     if best["probe"]:
+         parts.append(f"Its {PROBE} printed:\n{best['probe']}")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in best["scores"].items()}))
++    parts += timing(best.get("measured") or {})
+     parts += failures(best, tested, shown)
+     parts += others(state, tested)
+     if best["score"] > 0.999:
+@@ -280,14 +388,31 @@
+                      "few examples, larger inputs, slow cases, odd inputs. Fix those and keep the rest.")
+     else:
+         parts.append("\nWrite a better version. First find out why points are lost: a wrong or missing rule, a bug, a "
+-                     "weak method or lack of time. Trace a failed puzzle by hand and go for the cause that costs the "
+-                     "most points over all levels. If small repairs have stopped helping, replace the method. Keep "
+-                     "what works.")
++                     "weak method or lack of time. Tell answers that score 0, which are probably invalid or wrong, "
++                     "from those with partial credit, which are probably valid but not good enough. Trace a failed "
++                     "puzzle by hand and go for the cause that costs the most points over all levels. If small "
++                     "repairs have stopped helping, replace the method. Keep what works.")
+     return "\n".join(parts)
++
++
++def timing(measured):
++    if not measured:
++        return []
++    times = sorted(s for s, _ in measured.values() if s is not None)
++    text = f"Processor time in a run of our own on {len(measured)} puzzles, start of Python included: "
++    text += f"median {times[len(times) // 2]:.2f} s, longest {times[-1]:.2f} s." if times else "none came to an end."
++    slow = [i for i, (s, _) in measured.items() if s is None or s > SLOW]
++    if slow:
++        text += f" Too slow or stopped (over {SLOW} s of the 2 allowed): {json.dumps(slow)}."
++    crashed = [i for i, (s, error) in measured.items() if s is not None and error]
++    if crashed:
++        text += f" Crashed: {json.dumps(crashed)}. One of the errors:\n{measured[crashed[0]][1]}"
++    return [text]
+ 
+ 
+ def failures(best, tested, shown):
+     submitted = {r["id"]: r.get("submitted") for r in best["report"]["results"]}
++    measured = best.get("measured") or {}
+     levels = {}
+     for n, p in enumerate(tested):
+         if best["scores"].get(p["id"], 0) < 0.999:
+@@ -303,8 +428,12 @@
+                     f"answer: {clip(json.dumps(p['answer']), 3000)}")
+         else:
+             head = show_puzzle(p, n)
+-        block = (f"{head}\nscore {best['scores'].get(p['id'], 0):.2f}, the draft said: "
++        seconds, error = measured.get(p["id"], (None, ""))
++        took = f" after {seconds:.2f} s" if seconds is not None else ""
++        block = (f"{head}\nscore {best['scores'].get(p['id'], 0):.2f}, the draft said{took}: "
+                  f"{clip(json.dumps(submitted.get(p['id']), default=str), 3000)}")
++        if error:
++            block += f"\nerror: {error.strip()[-300:]}"
+         if used and used + len(block) > FAILED_CHARS:
+             continue
+         parts.append(block)
+@@ -369,9 +498,16 @@
+ 
+ MARK = "=" * 3
+ SOLVER = "def solve(puzzle):\\n    return puzzle\\n"
+-GOOD = f"notes\\n{MARK} FILE: solve.py {MARK}\\n{SOLVER}{MARK} END {MARK}\\n"
+-BROKEN = f"notes\\n{MARK} FILE: solve.py {MARK}\\ndef solve(:\\n{MARK} END {MARK}\\n"
+-USELESS = f"{MARK} FILE: improve.py {MARK}\\nx = 1\\n{MARK} END {MARK}\\n"
++
++
++def part(name, text):
++    return f"{MARK} FILE: {name} {MARK}\\n{text}{MARK} END {MARK}\\n"
++
++
++GOOD = "notes\\n" + part("solve.py", SOLVER)
++BROKEN = "notes\\n" + part("solve.py", "def solve(:\\n")
++RICH = GOOD + part("alt_solve.py", "def solve(puzzle):\\n    return 1 // 0\\n") + part("probe.py", "print(1)\\n")
++USELESS = part("improve.py", "x = 1\\n")
+ 
+ 
+ class Api:
+@@ -399,14 +535,16 @@
+ 
+ 
+ practice = [{"id": f"p{n}", "puzzle": {"n": n}, "answer": [n]} for n in range(40)]
+-for reply in (GOOD, BROKEN, "nothing useful", None):
++for reply in (GOOD, RICH, BROKEN, "nothing useful", None):
+     api = Api(reply)
+     made = improve.improve({"solve.py": "def solve(puzzle):\\n    return None\\n"}, "A world.", practice, api)
+     assert isinstance(made, dict) and "solve.py" in made, "improve() returned no solve.py"
+     assert all(isinstance(t, str) for t in made.values()), "improve() returned something other than text"
+     compile(made["solve.py"], "solve.py", "exec")
++    if reply in (GOOD, RICH):
++        assert api.runs, "improve() never tried a draft"
++        assert api.calls_left == 0, "improve() stopped early and left calls unused"
+     if reply == GOOD:
+-        assert api.runs, "improve() never tried a draft"
+         assert made["solve.py"].strip() == SOLVER.strip(), "improve() did not return the draft it was given"
+ own = {"improve.py": open("improve.py", encoding="utf-8").read()}
+ record = {"drafts": [{"puzzles": 40, "score": 0.5, "error": None}], "score_on_new_puzzles": 0.5, "error": None,
+@@ -428,7 +566,7 @@
+     folder = tempfile.mkdtemp(prefix="dry_")
+     try:
+         write_files(folder, {**files, "dry_run.py": DRY_RUN})
+-        good, output = run_script(folder, "dry_run.py", 100)
++        good, output = run_script(folder, "dry_run.py", 150)
+         return None if good else "a dry run with a fake api failed:\n" + output[-4000:]
+     except Exception as exc:
+         return f"the dry run could not be made: {exc!r}"

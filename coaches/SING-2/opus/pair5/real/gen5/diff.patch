@@ -1,0 +1,228 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -3,6 +3,9 @@
+ improve(): two independent drafts, then refinements of the best one. Every refinement sees the failures with
+ tracebacks and timings, the draft that complements the best one, and the output of the model's own probe scripts.
+ A reply may hold a second version of solve.py (variant.py): trials are plentiful and calls are not, so both are scored.
++A reply may also hold tune.py, run before the variant is scored, which can rewrite variant.py with the readings and
++settings that explain the practice puzzles best. Unlike a probe it needs no later call, so it helps in the last round,
++and local time for one such run is kept back until then.
+ In a tie the later round wins, and within a round solve.py wins over variant.py, which is the bolder one.
+ A draft that solves all practice puzzles gets one review for cases that practice does not show.
+ The source of a reply that could not be used is shown in the next round, so that its ideas are not lost.
+@@ -13,6 +16,7 @@
+ import json
+ import os
+ import re
++import signal
+ import subprocess
+ import sys
+ import tempfile
+@@ -26,9 +30,10 @@
+ FAILED_CHARS = 40000
+ OTHER_CHARS = 40000  # largest second draft that is printed too
+ DIAGNOSED = 16  # puzzles run locally per draft for tracebacks and timings
+-LOCAL_SECONDS = 380.0  # total for local runs in improve()
+-PROBE_SECONDS = 40
++LOCAL_SECONDS = 480.0  # total for local runs in improve()
++SCRIPT_SECONDS = 40  # for one run of probe.py or tune.py
+ PROBE_CHARS = 8000
++TUNE_CHARS = 3000
+ CLOSE = 0.05  # drafts this close to the best one are scored again at the end
+ CONTENDERS = 3
+ PERFECT = 0.9999
+@@ -79,6 +84,21 @@
+ other files (so put long shared code in a module of its own, and never import solve from it). Both are scored on the
+ practice puzzles and the better one is kept, so it is a second chance at no cost. It should differ where you are least
+ sure, not in details. Put the version you trust most in solve.py: it wins a tie.
++"""
++
++TUNE = """
++Optional, when practice puzzles can settle by computing what you cannot settle by hand: add one extra file, tune.py. It
++is not part of the solver. It is run once, for at most 40 seconds in all, before variant.py is scored, in a folder with
++your solver files, variant.py if you wrote one, practice.json (a list of ALL practice puzzles as {"id", "puzzle",
++"answer"}) and results.json ({"solve.py": {id: {"submitted", "score"}}} from the real scoring, if there was one). If it
++writes a new variant.py into that folder, that one is scored instead of yours. So write the solver with each doubtful
++reading or choice as a named setting at the top, let tune.py try the plausible combinations on the practice puzzles, and
++let it write variant.py as the full source of the solver with the best settings filled in. This takes effect at once,
++without another request. Rules for it: only settings with a reason in the description or the examples; keep the default
++unless another setting is clearly better, and no worse on either half of the practice puzzles, since a gain on one or
++two puzzles is luck; never store answers or anything else about single practice puzzles in what it writes. Mind the 40
++seconds: compare settings on fast parts of the solver or with short deadlines that count from the start of each call,
++and stop at 30 seconds with the best found so far. Print in a few labelled lines how well each setting did.
+ """
+ 
+ PROBE = """
+@@ -182,15 +202,15 @@
+ print("\n@@" + json.dumps([used(), note]))
+ '''
+ 
+-PROBE_LAUNCHER = r'''
+-import runpy
++SCRIPT_LAUNCHER = r'''
++import runpy, sys
+ try:
+     import resource
+     resource.setrlimit(resource.RLIMIT_AS, (700 << 20, 700 << 20))
+     resource.setrlimit(resource.RLIMIT_FSIZE, (20 << 20, 20 << 20))
+ except Exception:
+     pass
+-runpy.run_path("probe.py", run_name="__main__")
++runpy.run_path(sys.argv[1], run_name="__main__")
+ '''
+ 
+ HARNESS = r'''
+@@ -266,7 +286,7 @@
+     tested = practice[:max(1, min(len(practice), api.trials_left // rounds))]
+     shown = choose_shown(practice)
+     request = build_request(files, world, practice, shown)
+-    notes, probes = [], []  # notes are about the last round, probe outputs are kept from all rounds
++    notes, probes = [], []  # notes are about the last round, script outputs are kept from all rounds
+     for turn in range(rounds):
+         if api.calls_left <= 0 or api.trials_left < len(tested):
+             break
+@@ -280,6 +300,8 @@
+         if notes:
+             text += "\n\n" + "\n".join(notes)
+         text += "\n" + VARIANT
++        if not review:
++            text += TUNE
+         text += PROBE if api.calls_left > count and not review else LAST
+         replies = ask(api, [text + ANGLES[n] for n in range(count)])
+         best = best_of(drafts) if drafts else None
+@@ -288,28 +310,37 @@
+         for n, reply in enumerate(replies):
+             changed = parse_files(reply or "")
+             probe = changed.pop("probe.py", None)
++            tune = changed.pop("tune.py", None)
+             variant = changed.pop("variant.py", None)
+             changed = {name: source for name, source in changed.items() if allowed_name(name)}
+-            extra = {"variant.py": variant} if variant else {}  # the probe may want to compare the two
++            written = variant  # as in the reply, for the scripts
+             if variant and "solve.py" not in changed:
+                 changed["solve.py"], variant = variant, None  # the only new solver in this reply
+             draft = {**base, **changed}
+             problem = "no files found in the required form"
+             if changed:
+                 problem = assess(draft, tested, api, clock, drafts, (turn, 1, n))
+-            known = {}  # real results for the probe script
++            known = {}  # real results for the scripts
+             if problem:
+                 notes.append(f"An earlier reply was unusable: {problem}")
+                 origin = "an unusable draft"
+                 broken = changed or broken
+-                if best:
+-                    known["solve.py"] = best["results"]
+             else:
+                 origin = f"the draft that scored {drafts[-1]['score']:.3f}"
+                 known["solve.py"] = drafts[-1]["results"]
+             # The variant only gets trials that no later draft needs.
+             reserve = len(tested) * (len(replies) - n - 1 + api.calls_left)
+-            if variant and variant != draft.get("solve.py") and api.trials_left - len(tested) >= reserve:
++            affordable = api.trials_left - len(tested) >= reserve
++            if tune and affordable and not review:
++                extra = {"variant.py": written} if written else {}
++                spare = SCRIPT_SECONDS if api.calls_left > 0 else 0  # keeps a run for the last round
++                output, tuned = run_script("tune.py", tune, {**draft, **extra}, practice, clock, known, TUNE_CHARS,
++                                           spare)
++                if tuned and tuned != written and check({"variant.py": tuned}) is None:
++                    variant = written = tuned
++                    output += "\n(It wrote a new variant.py, which was scored in place of the one in the reply.)"
++                probes.append(f"OUTPUT OF A TUNING SCRIPT written in round {turn + 1} with {origin}:\n{output}")
++            if variant and variant != draft.get("solve.py") and affordable:
+                 trouble = assess({**draft, "solve.py": variant}, tested, api, clock, drafts, (turn, 0, n))
+                 if trouble:
+                     notes.append(f"The variant.py of an earlier reply was unusable: {trouble}")
+@@ -317,7 +348,11 @@
+                     origin += f" (its variant.py scored {drafts[-1]['score']:.3f})"
+                     known["variant.py"] = drafts[-1]["results"]
+             if probe and api.calls_left > 0 and not review:
+-                output = run_probe({**(draft if not problem else base), **extra}, probe, practice, clock, known)
++                if problem and best:
++                    known["solve.py"] = best["results"]  # the probe then runs with the best draft
++                extra = {"variant.py": written} if written else {}  # the probe may want to compare the two
++                output, _ = run_script("probe.py", probe, {**(draft if not problem else base), **extra}, practice,
++                                       clock, known, PROBE_CHARS, SCRIPT_SECONDS)
+                 probes.append(f"OUTPUT OF A PROBE SCRIPT written in round {turn + 1} with {origin}:\n{output}")
+         if broken:  # the fault may be a small one, and the ideas in it cost a call
+             source = show(broken)
+@@ -511,7 +546,7 @@
+ 
+ def diagnose(files, practice, scores, clock):
+     """{id: (seconds, trouble)} for failed puzzles first, then for some solved ones. Empty if anything goes wrong."""
+-    if clock["left"] < 40:
++    if clock["left"] < 40 + SCRIPT_SECONDS:  # the last round may still need a tuning run
+         return {}
+     start = time.time()
+     chosen = sorted(practice, key=lambda p: scores[p["id"]] > PERFECT)[:DIAGNOSED]
+@@ -544,7 +579,7 @@
+ 
+ 
+ def pack_results(known):
+-    """results.json for the probe script: {file: {id: {"submitted", "score"}}}. Empty if it cannot be written."""
++    """results.json for the scripts: {file: {id: {"submitted", "score"}}}. Empty if it cannot be written."""
+     try:
+         return json.dumps({name: {str(i): {"submitted": r.get("submitted"), "score": r.get("score")}
+                                   for i, r in results.items()} for name, results in known.items()}, default=str)
+@@ -552,26 +587,51 @@
+         return "{}"
+ 
+ 
+-def run_probe(files, probe, practice, clock, known):
+-    if clock["left"] < PROBE_SECONDS:
+-        return "(not run: no time left)"
++def stop_group(process):
++    """End a script and whatever processes it started, which would slow down later timings."""
++    try:
++        os.killpg(process.pid, signal.SIGKILL)  # it leads a session of its own
++    except Exception:
++        pass  # nothing is left of the group
++    if process.poll() is None:
++        process.kill()
++    process.wait()
++
++
++def run_script(name, source, files, practice, clock, known, size, spare=0):
++    """Run a script of the model next to the solver files. Returns (what it printed, variant.py afterwards or None).
++
++    spare is the local time that must remain for others after a full run."""
++    if clock["left"] < SCRIPT_SECONDS + spare:
++        return "(not run: no time left)", None
+     start = time.time()
+     try:
+-        with tempfile.TemporaryDirectory() as folder:
+-            write_files(folder, {**files, "probe.py": probe, "practice.json": json.dumps(practice),
++        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as tools:
++            write_files(folder, {**files, name: source, "practice.json": json.dumps(practice),
+                                  "results.json": pack_results(known)})
+-            path = os.path.join(folder, "output.txt")
++            path = os.path.join(tools, "output.txt")
+             ending = ""
+             with open(path, "w", encoding="utf-8") as out:
++                process = subprocess.Popen([sys.executable, "-u", "-c", SCRIPT_LAUNCHER, name], cwd=folder,
++                                           stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
++                                           start_new_session=True)
+                 try:
+-                    subprocess.run([sys.executable, "-u", "-c", PROBE_LAUNCHER], cwd=folder, stdin=subprocess.DEVNULL,
+-                                   stdout=out, stderr=subprocess.STDOUT, timeout=PROBE_SECONDS)
++                    process.wait(timeout=SCRIPT_SECONDS)
+                 except subprocess.TimeoutExpired:
+                     ending = "\n(stopped: out of time)"
++                finally:
++                    stop_group(process)
+             with open(path, encoding="utf-8", errors="replace") as handle:
+-                return (clip(handle.read(), PROBE_CHARS) or "(it printed nothing)") + ending
++                output = (clip(handle.read(), size) or "(it printed nothing)") + ending
++            variant = None
++            try:
++                with open(os.path.join(folder, "variant.py"), encoding="utf-8") as handle:
++                    variant = handle.read()
++            except (OSError, ValueError):
++                pass  # there is none, or it is not text
++            return output, variant
+     except Exception as exc:
+-        return f"(could not be run: {clip(repr(exc), 200)})"
++        return f"(could not be run: {clip(repr(exc), 200)})", None
+     finally:
+         clock["left"] -= time.time() - start
+ 

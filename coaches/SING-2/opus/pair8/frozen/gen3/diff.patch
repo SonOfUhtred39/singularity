@@ -1,0 +1,231 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -2,8 +2,9 @@
+ 
+ improve(): one deep chain of rounds. Every round passes on what was learned: notes, scores by level, failures,
+ crashes and processor times measured here, the output of probe scripts the model asked for, and the strongest
+-rival draft. A reply may hold variants of its solver, which are all scored, so that spare trials settle open
+-choices, most of all in the last round.
++rival draft. A probe runs before its round is scored and may write fitted.py, constants or tables computed
++from the practice puzzles, which then belongs to the solver. A reply may hold variants of its solver, which are
++all scored, so that spare trials settle open choices, most of all in the last round.
+ rewrite(): writes the next improver, runs each draft on toy jobs, and returns the last one that works.
+ """
+ 
+@@ -23,8 +24,11 @@
+ EXAMPLE_CHARS = 60000  # practice puzzles printed in every request
+ FAILURE_CHARS = 30000  # failures printed with the best draft
+ SOURCE_CHARS = 60000  # source of a rival or broken draft
+-OWN_SECONDS = 400  # start no optional local work after this much of our own time
+-PROBE_SECONDS = 75
++FITTED = "fitted.py"  # the module a probe may write for the solver
++FITTED_BYTES = 40000
++OWN_SECONDS = 380  # start no optional local work after this much of our own time
++LAST_SECONDS = 480  # the same for the probe of the last round, which the final solver may depend on
++PROBE_SECONDS = 90
+ SMOKE_SECONDS = 150
+ SMOKE_FLAG = "IMPROVE_SMOKE_TEST"
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+@@ -57,6 +61,8 @@
+ - All levels count equally, so make sure the method is fast enough for the largest puzzles.
+ - Return the same type and shape as the practice answers. Never let an exception escape: catch it and return
+   the most plausible valid answer, since partial credit may exist.
++- Where scores between 0 and 1 are shown, work out how the score depends on the answer, and return the answer
++  with the best expected score when the exact one is out of reach.
+ - If the task is a search or an optimisation, get a valid answer early and improve it until time runs out.
+   Check your model of the objective and the constraints against the practice answers: they should come out
+   as valid and good.
+@@ -68,24 +74,36 @@
+ {FORM}
+ """
+ 
++PROBE_FACTS = f"""\
++It is run once, outside the solver, for at most {PROBE_SECONDS} seconds, before your solver is scored. It finds
++ALL practice puzzles in practice.json in the current directory (a list of {{"id", "puzzle", "answer"}}) and can
++import your solver files. Clocks show ordinary time there, so a solver called from it must measure its time
++limit from its own start. It may use two processes and 700 MB of memory in all.
++It may also write {FITTED} to the current directory: constants, weights or tables computed from the practice
++puzzles, as Python source under {FITTED_BYTES // 1000} KB. That file then joins your solver, in this round and
++later ones, until it is replaced; import it inside try/except with built-in defaults, since it may be missing.
++Use it only for general quantities that carry over to new puzzles, never for stored answers. Write it early
++and again when it gets better. Judge the fit on puzzles left out of the fitting and print that result, because
++the scores on the practice puzzles flatter anything fitted to them."""
++
+ PROBE = f"""\
+-You may add one extra file, probe.py: an experiment that is run once, outside the solver, for at most
+-{PROBE_SECONDS} seconds. It finds ALL practice puzzles in practice.json in the current directory (a list of
+-{{"id", "puzzle", "answer"}}) and can import your solver files. The next round sees what it prints (keep it under
+-6000 characters, label every line so that a stranger understands it, and print the most important things
+-first). Use it to settle what you are unsure of: test competing hypotheses on every puzzle, fit unknown
+-constants, compare the quality of your answers with the practice answers, print the smallest
+-counterexamples. Catch exceptions per experiment, so that one mistake does not lose the rest. It is not part
+-of the solver, so send your best solver as well."""
+-
+-LAST = """\
+-This is the last round: send no probe.py. The best of your programs and the drafts so far is kept."""
++You may add one extra file, probe.py: an experiment. {PROBE_FACTS}
++The next round sees what the probe prints (keep it under 6000 characters, label every line so that a stranger
++understands it, and print the most important things first). Use it to settle what you are unsure of: test
++competing hypotheses on every puzzle, fit unknown constants, compare the quality of your answers with the
++practice answers, print the smallest counterexamples. Catch exceptions per experiment, so that one mistake does
++not lose the rest. It is not part of the solver, so send your best solver as well."""
++
++LAST = f"""\
++This is the last round. The best of your programs and the drafts so far is kept. Nobody will read the output
++of a probe any more, so send probe.py only if it computes {FITTED} for your solver. {PROBE_FACTS}"""
+ 
+ VARIANTS = """\
+ You may also send up to %d variant(s) of your solver, named %s. Each is tried in place of solve.py, with all
+ other files unchanged, and scored on the same practice puzzles; the best one is kept. Use them where you are
+-torn between readings of a rule, methods or settings. solve.py itself must be your best guess. A variant must
+-define solve(puzzle) and cannot import solve.py, so put shared code in another module and keep variants short."""
++torn between readings of a rule, methods or settings, and make them differ in what matters most to the score.
++solve.py itself must be your best guess. A variant must define solve(puzzle) and cannot import solve.py, so put
++shared code in another module and keep variants short."""
+ 
+ SLANTS = [
+     "Aim for the exact rule or an exact algorithm, derived carefully from the description and the examples.",
+@@ -221,7 +239,7 @@
+         last = perfect or api.calls_left <= width
+         base = best["files"] if best else files
+         spare = api.trials_left // max(1, len(tested)) - api.calls_left  # whole runs later rounds do not need
+-        allowed = max(0, min(3, spare) if last else min(1, spare // (2 * width)))
++        allowed = max(0, min(5, spare) if last else min(3, spare // (3 * width)))
+         try:
+             prompt = request + standing(drafts, tested, shown) + show_findings(findings) + "".join(lessons)
+             prompt += "\n\n" + (LAST if last else PROBE)
+@@ -245,6 +263,20 @@
+                 probe = changed.pop("probe.py", None)
+                 variants = {n: changed.pop(n) for n in sorted(changed) if re.fullmatch(r"solve_alt\d+\.py", n)}
+                 notes = clip(re.split(r"^=== FILE: ", reply, maxsplit=1, flags=re.M)[0].strip(), 5000)
++                if probe and (not last or "fitted" in probe):
++                    # before the scoring, so that what it fits is already part of this round's solver
++                    if spent < (LAST_SECONDS if last else OWN_SECONDS):
++                        started = time.monotonic()
++                        around = {**base, **changed}
++                        if changed and check(changed, around, "solve.py", ["solve"]):
++                            around = dict(base)
++                        text, fitted = run_probe(probe, {**around, **variants}, practice)
++                        if fitted:
++                            changed[FITTED] = fitted
++                        spent += time.monotonic() - started
++                    else:
++                        text = "(it was not run: the time for probes is used up)"
++                    findings.append((round_no, probe, text))
+                 candidates = [("solve.py", changed)] if changed or not (variants or probe) else []
+                 candidates += [(n, {**changed, "solve.py": t}) for n, t in list(variants.items())[:allowed]]
+                 made = []
+@@ -254,7 +286,7 @@
+                     if problem:
+                         lesson = f"\n\nA program of the last round ({name}) was unusable: {problem}"
+                         if change:
+-                            lesson += "\nIt was:\n" + clip(show(change), SOURCE_CHARS)
++                            lesson += "\nIt was:\n" + clip(show(brief(change)), SOURCE_CHARS)
+                         lessons.append(lesson)
+                         continue
+                     needed = len(tested) * (1 + (api.calls_left if made and not last else 0))
+@@ -274,11 +306,6 @@
+                     top = pick(made)
+                     top["timing"] = measure(top, tested)
+                     spent += time.monotonic() - started
+-                if probe and spent < OWN_SECONDS:
+-                    started = time.monotonic()
+-                    around = made[0]["files"] if made else base
+-                    findings.append((round_no, probe, run_probe(probe, {**around, **variants}, practice)))
+-                    spent += time.monotonic() - started
+             except Exception as exc:
+                 print(f"a reply could not be used: {exc!r}")
+     best = pick(drafts)
+@@ -331,6 +358,11 @@
+     return "\n".join(parts)
+ 
+ 
++def brief(files):
++    """The files as printed in a request: a long fitted module is shortened."""
++    return {n: clip(t, 5000) if n == FITTED else t for n, t in files.items()}
++
++
+ def standing(drafts, tested, shown):
+     """Everything learned so far, for a reader without memory."""
+     best = pick(drafts)
+@@ -341,6 +373,8 @@
+         mark = " (the best)" if d is best else ""
+         unseen = [s for i, s in d["by_id"].items() if i not in shown]
+         fresh = f"; on the puzzles not printed above {sum(unseen) / len(unseen):.3f}" if unseen else ""
++        if FITTED in d["files"]:
++            fresh += f" (with {FITTED}, computed from these same puzzles, so the scores may flatter it)"
+         parts.append(f"Round {d['round']}, {d['name']}{mark}: score {d['score']:.3f}, by level "
+                      f"{levels(d, tested)}{fresh}. First error: {clip(str(d['error']), 1500)}")
+         if d["notes"]:
+@@ -355,7 +389,10 @@
+                      "Write a better version of it. First find out why it fails: trace failures by hand, name "
+                      "the wrong or missing rule or the bottleneck, and fix that cause. If its approach cannot "
+                      "reach a high score, replace it. Do not break what works. The draft:")
+-    parts.append(show(best["files"]))
++    parts.append(show(brief(best["files"])))
++    if FITTED in best["files"]:
++        parts.append(f"({FITTED} was written by a probe and may be shortened here. Leave it out of your reply to "
++                     "keep it whole, or send a probe that writes a new one.)")
+     if best["log"]:
+         parts.append(f"It printed: {clip(str(best['log']), 2000)}")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in best["by_id"].items()}))
+@@ -374,7 +411,7 @@
+         parts.append(f"\nA RIVAL DRAFT (round {rival['round']}, {rival['name']}) scored {rival['score']:.3f} but "
+                      f"did better on {json.dumps(better)}. Take over what it does right. "
+                      "Its files that differ from the best draft:")
+-        parts.append(clip(show(differing), SOURCE_CHARS))
++        parts.append(clip(show(brief(differing)), SOURCE_CHARS))
+     return "\n".join(parts)
+ 
+ 
+@@ -482,16 +519,38 @@
+ 
+ 
+ def run_probe(probe, files, practice):
++    """Returns (what the probe printed, the source of the fitted module it wrote or None)."""
+     folder = tempfile.mkdtemp()
+     try:
+         write_files(folder, {**files, "probe.py": probe, "probe_runner_.py": PROBE_RUNNER,
+                              "practice.json": json.dumps(practice)})
+         code, text = run_process([sys.executable, "-u", "probe_runner_.py"], folder, PROBE_SECONDS)
+-        return clip(text, 8000) + ("\n(stopped: out of time)" if code is None else "")
++        text = clip(text, 8000) + ("\n(stopped: out of time)" if code is None else "")
++        fitted, remark = read_fitted(folder, files.get(FITTED))
++        return text + remark, fitted
+     except Exception as exc:
+-        return f"(the probe could not be run: {exc!r})"
++        return f"(the probe could not be run: {exc!r})", None
+     finally:
+         shutil.rmtree(folder, ignore_errors=True)
++
++
++def read_fitted(folder, before):
++    """The fitted module if the probe wrote a new, usable one, and a remark for the next round."""
++    path = os.path.join(folder, FITTED)
++    if not os.path.isfile(path):
++        return None, ""
++    size = os.path.getsize(path)
++    if size > FITTED_BYTES:
++        return None, f"\n({FITTED} was not used: {size} bytes, the limit is {FITTED_BYTES})"
++    try:
++        with open(path, encoding="utf-8") as f:
++            source = f.read()
++        if source == before or not source.strip():
++            return None, ""
++        compile(source, FITTED, "exec")
++    except (OSError, SyntaxError, ValueError) as exc:
++        return None, f"\n({FITTED} was not used: {exc})"
++    return source, f"\n(it wrote {FITTED}, {size} bytes, which joined the solver of that round before scoring)"
+ 
+ 
+ # ---------------------------------------------------------------- rewrite
+@@ -537,7 +596,8 @@
+     try:
+         solver = {"solve.py": "def solve(puzzle):\n    return puzzle['n'] + 1\n"}
+         rich = {**solver, "solve_alt1.py": "def solve(puzzle):\n    return 1 + puzzle['n']\n",
+-                "probe.py": "import json\nprint('puzzles:', len(json.load(open('practice.json'))))\n"}
++                "probe.py": "import json\nprint('puzzles:', len(json.load(open('practice.json'))))\n"
++                            "with open('fitted.py', 'w') as f:\n    f.write('STEP = 1\\n')\n"}
+         job = {"files": files, "record": record, "solver_reply": "NOTES: none\n" + show(solver),
+                "rich_reply": "NOTES: none\n" + show(rich), "improver_reply": show(files)}
+         write_files(folder, {**files, "smoke_.py": SMOKE, "job.json": json.dumps(job, default=str)})

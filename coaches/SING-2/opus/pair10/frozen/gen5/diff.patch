@@ -1,0 +1,235 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -4,7 +4,8 @@
+ real scores. Every request carries the evidence so far: scores by level, how submissions that differ from the example
+ answers were scored, failures with processor time and errors, notes of earlier sessions, and the output of an optional
+ probe.py, a script the model may send along to test its ideas on all practice puzzles and on all submissions so far with
+-their scores. A reply may also hold rival versions of solve.py, which are scored with try-outs that would go unused.
++their scores. A probe may also write tuned.py, a file of fitted constants or tables, which is then scored as part of the
++solver. A reply may also hold rival versions of solve.py, which are scored with try-outs that would go unused.
+ rewrite() writes the next improver, and runs each candidate against a fake api before trusting it.
+ """
+ 
+@@ -30,14 +31,18 @@
+ RIVAL_CHARS = 40_000  # largest second draft that is printed in full
+ BROKEN_CHARS = 40_000  # largest unusable reply that is printed for repair
+ PROBE = "probe.py"
+-PROBE_SECONDS = 90
+-PROBE_CHARS = 8_000
++PROBE_SECONDS = 100
++PROBE_CHARS = 10_000
++TUNED = "tuned.py"  # a solver file that a probe may write
+ ALTS = ("alt_solve.py", "alt2_solve.py")
++FINAL_RIVALS = 2  # runs kept for the last session on top of its main version
+ MEASURE_SECONDS = 70  # for all puzzles together; done at most once per refinement
+ OWN_SECONDS = 510  # for all probes and measurements of one job; the improver itself is stopped after 600
+ SLOW = 1.6  # processor seconds that come too close to the limit
+ SCRIPT_MEMORY = 700 * 1024 * 1024  # a script that takes more must not bring down the improver
+ SCRIPT_OUTPUT = 50 * 1024 * 1024
++SOLVER_BYTES = 100_000
++SOLVER_FILES = 10
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -70,6 +75,7 @@
+   found so far, and stop by the clock at about 1.4 seconds in all. Guard risky parts with try/except so
+   that a crash still yields a sensible answer.
+ - New puzzles differ from the practice ones. Never store practice answers; prefer general rules to special cases.
++  Expect values, sizes and combinations of rules that the practice puzzles happen not to show.
+ 
+ Before the files, write short notes (at most 25 lines): the rules you are sure of, the ones you guess, what you
+ changed and why, and what to try next. A later session sees these notes but nothing else of your thinking.
+@@ -81,6 +87,16 @@
+ version is kept, and later sessions see all scores. Use them when you are torn between readings of the rules or
+ between methods. Each must define solve(puzzle) and must not import solve; code that the versions share can go into
+ another file that all of them import. Say in the notes how they differ. Leave them out if you have no real doubt.
++"""
++
++TUNING = f"""
++A {PROBE} may also write a file {TUNED} into its directory: Python source with constants, weights or tables that took
++longer to compute than a solver has. If it compiles and the solver files import it, the solver is scored once more with
++the new {TUNED}, if try-outs are left, and that version is kept only if it does better. Send a {TUNED} with sensible
++defaults yourself if the solver has none yet; leave it out to keep the one it has. Write the new one early and again
++whenever something better is found, each time in full: first under another name, then os.replace, so that a stop by the
++clock cannot cut it short. It must hold general knowledge, never the answers to practice puzzles; with few examples fit
++few numbers, and test the fit on puzzles left out of it or on puzzles of your own making.
+ """
+ 
+ PROBING = f"""
+@@ -97,18 +113,26 @@
+ - Write down your guess at the scoring rule as code and check it against attempts.json. If it holds, use it to
+   compare methods and settings on the hard puzzles, which costs no try-outs. Use both cores for that, and keep to the
+   time a real solver has: at 1.5 seconds each, that makes about 100 runs in all, so choose the puzzles well.
++- Once the rules are known, make new puzzles like the hardest ones and see where the solver fails, is slow or is beaten
++  by a slower, surer method.
+ - Look for patterns in the answers that the description does not mention.
+ Print compactly, the most telling results last, and guard the parts from each other with try/except so that one bug
+ does not cost the rest. What was printed before the time ran out is kept. The time the solver takes is measured anyway.
+ Send it in addition to a complete solver, not instead of one.
+-"""
++{TUNING}"""
+ 
+ LAST = f"""
+ 
+-This is the last session, so send a finished solver and no {PROBE}. If you have a promising but risky change, put the
+-safe version in solve.py and the risky one in {ALTS[0]}: both are scored if try-outs are left, and the better one is
+-final. Nobody repairs a mistake after this, so read your code once more before you send it.
+-"""
++This is the last session, so send a finished solver. If you have promising but risky changes, put the safe version in
++solve.py and the risky ones in {ALTS[0]} and {ALTS[1]}, the more promising one first: they are scored as long as
++try-outs are left, and the best one is final. Nobody repairs a mistake after this, so read your code once more before
++you send it.
++
++Nobody will read what a probe prints now, so send a {PROBE} only if it writes {TUNED} and you expect a real gain from
++that; it may take the try-out of {ALTS[1]}. It is run after your versions have been scored, for at most {PROBE_SECONDS}
++seconds on 2 cores, in a directory with the files you sent, practice.json (a list of {{"id", "puzzle", "answer"}}) and
++attempts.json (a list of {{"session", "file", "score", "results": [{{"id", "submitted", "score"}}]}}).
++{TUNING}"""
+ 
+ FIRST = """
+ 
+@@ -189,7 +213,7 @@
+     """Try what a reply holds. Returns a note for the next session, often empty."""
+     changed = solver_files(reply or "")
+     probe = changed.pop(PROBE, None)
+-    if api.calls_left <= 0:
++    if probe and api.calls_left <= 0 and TUNED not in probe:
+         probe = None  # nobody would read its output
+     alts = {name: changed.pop(name) for name in ALTS if name in changed}
+     alts = {name: text for name, text in alts.items() if not check({name: text})}  # broken ones cost nothing else
+@@ -205,23 +229,44 @@
+     problem = check(changed)
+     if problem:
+         text = unusable(reply, changed, problem) if changed or not probe else f"\n\nAN EXPERIMENT\nNotes: {notes}"
+-        if probe:
+-            output = run_probe({**base, **sent}, probe, practice, state)
++        if probe and api.calls_left > 0:
++            output, _ = run_probe({**base, **sent}, probe, practice, state)
+             text += f"\nIts {PROBE}, run next to the earlier solver files, printed:\n{output}"
+         return text
+     draft = {**base, **changed}
+     try_draft(draft, notes, tested, api, state)
+-    # keep a run for every main version still to come, and one for a rival in the last session
+-    reserve = api.calls_left + 1 if api.calls_left else 0
++    # keep a run for every main version still to come, and some for the rivals of the last session
++    reserve = api.calls_left + FINAL_RIVALS if api.calls_left else 0
++    # in the last session a probe is there only to write a tuned file, which needs a run too
++    for_tuned = 1 if probe and not api.calls_left else 0
+     for name, text in alts.items():
+-        if text != draft.get("solve.py") and api.trials_left >= len(tested) * (1 + reserve):
++        if text != draft.get("solve.py") and api.trials_left >= len(tested) * (1 + reserve + for_tuned):
+             try_draft({**draft, "solve.py": text}, notes, tested, api, state, role=name)
+     if probe:  # last, so that it can study the scores of this very session
+-        output = run_probe({**draft, **sent}, probe, practice, state)
++        output, tuned = run_probe({**draft, **sent}, probe, practice, state)
++        if tuned and api.trials_left >= len(tested) * (1 + reserve):
++            version = with_tuned(tuned, state)
++            if version:
++                try_draft(version, notes, tested, api, state, role=TUNED)
+         for attempt in state["attempts"]:
+             if attempt["session"] == state["session"]:
+                 attempt["probe"] = output
+     return ""
++
++
++def with_tuned(tuned, state):
++    """The best version of this session that imports the tuned file, with the new one in it, or None."""
++    imports = re.compile(rf"^\s*(?:import|from)\b.*\b{TUNED[:-3]}\b", re.M)
++    users = [a for a in state["attempts"] if a["session"] == state["session"]
++             and any(imports.search(text) for name, text in a["files"].items() if name != TUNED)]
++    if not users:
++        return None
++    chosen = max(users, key=lambda a: a["score"])["files"]
++    version = {**chosen, TUNED: tuned}
++    if (tuned == chosen.get(TUNED) or check({TUNED: tuned}) or len(version) > SOLVER_FILES
++            or sum(len(text.encode()) for text in version.values()) > SOLVER_BYTES):
++        return None
++    return version
+ 
+ 
+ def try_draft(draft, notes, tested, api, state, role="solve.py"):
+@@ -270,6 +315,7 @@
+ 
+ 
+ def run_probe(files, probe, practice, state):
++    """Returns (the end of what the probe printed, the text of the tuned file in its folder or None)."""
+     folder = tempfile.mkdtemp(prefix="probe_")
+     try:
+         write_files(folder, {**files, PROBE: probe})
+@@ -279,11 +325,23 @@
+                    "results": a["report"]["results"]} for a in state["attempts"]]
+         with open(os.path.join(folder, "attempts.json"), "w", encoding="utf-8") as f:
+             json.dump(scored, f, default=str)
+-        return run_own(folder, PROBE, PROBE_SECONDS, state)[1][-PROBE_CHARS:]
++        output = run_own(folder, PROBE, PROBE_SECONDS, state)[1][-PROBE_CHARS:]
++        return output, read_tuned(folder)
+     except Exception as exc:
+-        return f"the probe could not be run: {exc!r}"
++        return f"the probe could not be run: {exc!r}", None
+     finally:
+         shutil.rmtree(folder, ignore_errors=True)
++
++
++def read_tuned(folder):
++    path = os.path.join(folder, TUNED)
++    try:
++        if os.path.getsize(path) > SOLVER_BYTES:
++            return None
++        with open(path, encoding="utf-8") as f:
++            return f.read()
++    except (OSError, ValueError):  # there is none, or it is not text
++        return None
+ 
+ 
+ MEASURE = '''\
+@@ -424,7 +482,9 @@
+ 
+ def origin(attempt):
+     text = f"session {attempt['session']}"
+-    if attempt["role"] != "solve.py":
++    if attempt["role"] == TUNED:
++        text += f", with the {TUNED} that its {PROBE} wrote"
++    elif attempt["role"] != "solve.py":
+         text += f", sent as {attempt['role']} and scored in the place of solve.py"
+     return text
+ 
+@@ -456,7 +516,8 @@
+                      "puzzle by hand and go for the cause that costs the most points over all levels. Do not take the "
+                      "notes for granted: rules that failed puzzles contradict are wrong. If small repairs have "
+                      "stopped helping, or the method cannot reach the hardest level, replace it; a rival version "
+-                     "lets you do that without risk. Keep what works.")
++                     "lets you do that without risk. Keep what works. New puzzles are what counts, so prefer a "
++                     "repair that explains many cases to one that fits a single practice puzzle.")
+     return "\n".join(parts)
+ 
+ 
+@@ -600,7 +661,8 @@
+         if problem is None:
+             accepted = candidate
+             feedback = ("\n\nYOUR DRAFT\n" + show(candidate) + "\nIt passed a dry run with a fake api. Look it over for "
+-                        "mistakes and weak spots, and write the final version.")
++                        "mistakes and weak spots, and write the final version. Files you leave out stay as they are in "
++                        "the draft, so if nothing needs to change, reply with the word KEEP and no files.")
+         elif changed:
+             feedback = ("\n\nYOUR DRAFT\n" + show(changed) + f"\nIt was unusable: {clip(problem, 5000)}\n"
+                         "Repair it and write the final version, all changed files complete.")
+@@ -615,6 +677,7 @@
+ 
+ MARK = "=" * 3
+ SOLVER = "def solve(puzzle):\\n    return puzzle\\n"
++TUNABLE = "try:\\n    import tuned\\nexcept ImportError:\\n    tuned = None\\n\\n\\n" + SOLVER
+ 
+ 
+ def part(name, text):
+@@ -623,8 +686,9 @@
+ 
+ GOOD = "notes\\n" + part("solve.py", SOLVER)
+ BROKEN = "notes\\n" + part("solve.py", "def solve(:\\n")
+-RICH = (GOOD + part("alt_solve.py", "def solve(puzzle):\\n    return 1 // 0\\n") + part("alt2_solve.py", SOLVER)
+-        + part("probe.py", "print(1)\\n"))
++RICH = ("notes\\n" + part("solve.py", TUNABLE) + part("alt_solve.py", "def solve(puzzle):\\n    return 1 // 0\\n")
++        + part("alt2_solve.py", SOLVER)
++        + part("probe.py", "print(1)\\nwith open('tuned.py', 'w') as f:\\n    f.write('X = 1')\\n"))
+ USELESS = part("improve.py", "x = 1\\n")
+ 
+ 

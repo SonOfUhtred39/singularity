@@ -1,0 +1,273 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -1,9 +1,11 @@
+ """The improver.
+ 
+ improve() builds a solver for a world: write a draft, optional alternatives and an analysis script, run them all, and
+-feed scores, errors, processor time, script output and notes into the next request. The best draft on the practice
+-puzzles wins; one with the full score gets a review for how well it will hold on new puzzles, repeated only if the
+-reviewed version is broken. When an attempt brings no gain, the next request asks for a different approach.
++feed scores, errors, processor time, script output and notes into the next request. The script may also leave a tuned
++version of the solver behind, which is tried like any other draft; so even the last reply can use evidence it has not
++seen. The best draft on the practice puzzles wins; one with the full score gets a review for how well it will hold on
++new puzzles, repeated only if the reviewed version is broken. When an attempt brings no gain, the next request asks for
++a different approach.
+ rewrite() writes the next improver: write a draft, run it on a toy world, look it over, return the last that works.
+ """
+ 
+@@ -23,10 +25,11 @@
+ DIAGNOSED = 40  # puzzles run again here, failed ones first, to see errors and processor time
+ EXPLORE_SECONDS = 100
+ EXPLORE_CHARS = 14000
+-LOCAL_SECONDS = 420  # stop running things here after this much of our own time (waiting for the api is free)
++LOCAL_SECONDS = 480  # stop running things here after this much of our own time (waiting for the api is free)
+ ALTERNATIVES = 2  # most alternatives to solve.py tried per reply
+ FULL = 0.9999  # a score from here on counts as the full score
+ EXPLORE = "explore.py"
++TUNED = "tuned"  # the directory in which the script may leave a tuned version of the solver
+ ALT = re.compile(r"alt_\w+\.py")
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+@@ -54,7 +57,8 @@
+ - What counts is new puzzles, so write general rules and algorithms. Never store practice answers or
+   special-case practice puzzles. Prefer the simplest rule that explains all examples; a rule or constant
+   supported by only one or two of them is a guess. Handle cases the description allows even if no example
+-  shows them.
++  shows them. Solvers often earn clearly less on new puzzles than on the practice puzzles they were
++  developed on, so between two versions with about the same score, trust the one with the better reason.
+ - If the description says how answers are scored, aim at exactly that score.
+ - Prefer an exact method. Where search is needed, first get a valid answer quickly, then improve it until
+   about 1.5 seconds of processor time are used, and return the best found. Check the clock inside every
+@@ -71,19 +75,30 @@
+ next. The next request goes to a fresh session that sees only these notes, the best draft and the results.
+ """
+ 
++SCRIPT = f"""\
++The file {EXPLORE} is not part of the solver. It is run once, for at most %d seconds, with 2 processor cores and
++800 MB of memory, in a directory with your solver files (alternatives included), practice.json, the list of ALL practice
++puzzles as {{"id", "puzzle", "answer"}}, and results.json, the list of {{"id", "submitted", "score"}} that your solve.py
++just got on them (it may be empty or cover only some)."""
++
+ EXPLORING = f"""\
+ Also include a file {EXPLORE}, unless nothing is uncertain any more: requests are scarce, and this is the only way to
+-gather evidence between them. It is not part of the solver. It is run once, for at most {EXPLORE_SECONDS} seconds, with
+-2 processor cores and 800 MB of memory, in a directory with your solver files (alternatives included), practice.json,
+-the list of ALL practice puzzles as {{"id", "puzzle", "answer"}}, and results.json, the list of
+-{{"id", "submitted", "score"}} that your solve.py just got on them (it may be empty or cover only some). The next
+-request shows what it printed (about {EXPLORE_CHARS} characters). Use it to settle what you cannot settle by reading:
+-test rival hypotheses about the rules on all practice puzzles, count how often each holds, print counterexamples,
+-compare parameters or variants. If you fit parameters, fit on one part of the puzzles and check on the rest. If scores
+-can be partial, work out from results.json how they are computed; a scorer of your own then lets the script compare
+-many variants. Test several hypotheses at once, each in its own try block, so that one error does not lose the rest.
+-Label what it prints, so it can be understood without the script, and print the most important results early, in case
+-it is stopped."""
++gather evidence between them. The next request shows what it printed (about {EXPLORE_CHARS} characters). Use it to
++settle what you cannot settle by reading: test rival hypotheses about the rules on all practice puzzles, count how often
++each holds, print counterexamples, compare parameters or variants. If you fit parameters, fit on one part of the puzzles
++and check on the rest. If scores can be partial, work out from results.json how they are computed; a scorer of your own
++then lets the script compare many variants. Test several hypotheses at once, each in its own try block, so that one
++error does not lose the rest. Label what it prints, so it can be understood without the script, and print the most
++important results early, in case it is stopped."""
++
++TUNING = f"""\
++{EXPLORE} may also improve the solver by itself: any complete .py files it writes into the existing directory {TUNED}/
++replace the solver files of the same name (or are added to them), and that version is tried on the practice puzzles too,
++if enough trial runs are left. This suits choices that data can settle and you cannot: constants, weights, which of
++several rules or variants to use, tables that take long to compute. Keep such choices in a small file of their own, such
++as params.py with good defaults, and let the script write {TUNED}/params.py. Choose by what holds on puzzles left out of
++the fit, prefer round and simple values when the difference is small, and never write practice answers into the solver.
++Write the files early and again after each improvement, in case the script is stopped."""
+ 
+ STALLED = """\
+ The last draft that was tried brought no gain, so more small changes of the same kind are unlikely to help. Step back:
+@@ -155,8 +170,11 @@
+ def block(name, text):
+     return f"{BAR} FILE: {name} {BAR}\n{text}\n{BAR} END {BAR}\n"
+ GOOD = block("solve.py", "def solve(puzzle):\n    return puzzle * 2")
+-MORE = GOOD + block("alt_1.py", "def solve(puzzle):\n    return 2 * puzzle  # puzzle * 2") + block(
+-    "explore.py", "import json\nprint(len(json.load(open('practice.json'))))")
++SCRIPT = block("explore.py", "import json, os\nprint(len(json.load(open('practice.json'))))\n"
++               "os.makedirs('tuned', exist_ok=True)\n"
++               "with open('tuned/solve.py', 'w') as f:\n"
++               "    f.write('def solve(puzzle):\\n    return 2 * puzzle  # tuned puzzle * 2')")
++MORE = GOOD + block("alt_1.py", "def solve(puzzle):\n    return 2 * puzzle  # puzzle * 2") + SCRIPT
+ BROKEN = block("solve.py", "def solve(puzzle:\n    return")
+ 
+ class Api:
+@@ -184,7 +202,7 @@
+ start = {"solve.py": "def solve(puzzle):\n    return None\n"}
+ for replies, perfect in (([GOOD, "nonsense", GOOD, None], False), ([GOOD] * 4, False), ([MORE] * 4, False),
+                          ([None] * 4, False), ([MORE] * 4, True), ([GOOD, "nothing to fix", None, None], True),
+-                         ([GOOD, BROKEN, GOOD, None], True)):
++                         ([GOOD, BROKEN, GOOD, None], True), ([GOOD, SCRIPT, SCRIPT, SCRIPT], False)):
+     api = Api(replies, perfect)
+     out = improve.improve(dict(start), "Double the number.", practice, api)
+     assert api.trials_left >= 0, "improve() ran more practice puzzles than allowed"
+@@ -202,7 +220,8 @@
+ def improve(files, world, practice, api):
+     spent = 0.0  # seconds of our own time, without the waiting for replies and try-outs
+     rounds = max(1, api.calls_left)
+-    tried = practice[:max(1, api.trials_left // rounds)]
++    # With many practice puzzles, try a part of them, so that some runs are left for alternatives and tuned versions.
++    tried = practice[:max(1, api.trials_left // (rounds + 3))]
+     ids = [p["id"] for p in tried]
+     base, shown = build_request(files, world, practice)
+     best, best_score, best_scores, best_results, standing = dict(files), -1.0, {}, [], ""
+@@ -213,6 +232,9 @@
+         reviewing = best_score >= FULL  # nothing follows a review, unless its version turns out broken
+         last = reviewing or api.calls_left == 1
+         allowed = 0 if reviewing else alternatives_allowed(api.trials_left, len(ids), api.calls_left)
++        script_seconds = 0 if reviewing else int(min(EXPLORE_SECONDS, LOCAL_SECONDS - spent))
++        if script_seconds < 10:
++            script_seconds = 0
+         if reviewing:
+             plan = "\n\n" + REVIEW
+         elif last:
+@@ -221,14 +243,19 @@
+             if allowed:
+                 plan += (" Nothing can be repaired afterwards, so use the alternatives below to spread the risk: for "
+                          "example the surest improvement in one file and a bolder one in another.")
++            if script_seconds and api.trials_left >= 2 * len(ids):
++                plan += (f"\nYou may also include a file {EXPLORE}. Nobody will read what it prints any more, so it is "
++                         f"only of use for tuning.\n{SCRIPT % script_seconds}\n{TUNING}")
+         else:
+-            plan = f"\n\nAfter this one, {api.calls_left - 1} more request(s) can follow.\n{EXPLORING}"
++            plan = f"\n\nAfter this one, {api.calls_left - 1} more request(s) can follow."
++            if script_seconds:
++                plan += f"\n{EXPLORING}\n{SCRIPT % script_seconds}\n{TUNING}"
+         if stalled and not reviewing:
+             plan = "\n\n" + STALLED + plan
+         if allowed:
+             plan += "\n" + alternatives_text(allowed)
+         past = "\n\nATTEMPTS SO FAR\n" + "\n".join(history) if history else ""
+-        if last_script and not last:
++        if last_script and not reviewing:
+             past += f"\n\nThe latest {EXPLORE}, in case you want to build on it:\n" + clip(last_script, 12000)
+         entry = f"--- Attempt {attempt}"
+         try:
+@@ -256,20 +283,29 @@
+                 if api.trials_left < len(ids):
+                     break
+                 try:
+-                    report = api.try_out(draft, ids)
+-                    scores = {r["id"]: r["score"] or 0 for r in report["results"]}
++                    outcomes.append(try_draft(api, label, draft, ids))
+                 except Exception as exc:  # keep the outcomes of the other drafts
+                     problem = f"{label} could not be tried out: {exc!r}"
+-                    continue
+-                outcomes.append((sum(scores.values()) / max(1, len(ids)), scores, label, draft, report))
+ 
+             explored = ""
+-            if script and not last and spent < LOCAL_SECONDS:
++            if script and script_seconds:
+                 last_script = script
+                 subject, results = (outcomes[0][3], outcomes[0][4]["results"]) if outcomes else (best, best_results)
+                 began = time.monotonic()
+-                explored = explore({**subject, **alts}, script, practice, results)
++                explored, tuned = explore({**subject, **alts}, script, practice, results, script_seconds)
+                 spent += time.monotonic() - began
++                draft = {**subject, **tuned}
++                if draft != subject:
++                    fault = check(tuned) or check_solver(draft)
++                    if fault:
++                        explored += f"\n(its tuned version is unusable: {fault})"
++                    elif not room_for_tuned(api.trials_left, len(ids), api.calls_left):
++                        explored += "\n(its tuned version was not tried, for lack of trial runs)"
++                    else:
++                        try:
++                            outcomes.append(try_draft(api, f"the version tuned by {EXPLORE}", draft, ids))
++                        except Exception as exc:
++                            explored += f"\n(its tuned version could not be tried out: {exc!r})"
+             details = (f"\nIts notes: {remarks}" if remarks else "") + (
+                 f"\nIts {EXPLORE} printed:\n{explored}" if explored else "")
+ 
+@@ -323,6 +359,13 @@
+     return best
+ 
+ 
++def try_draft(api, label, draft, ids):
++    """Run a draft on the practice puzzles; return (score, scores, label, draft, report)."""
++    report = api.try_out(draft, ids)
++    scores = {r["id"]: r["score"] or 0 for r in report["results"]}
++    return sum(scores.values()) / max(1, len(ids)), scores, label, draft, report
++
++
+ def compare(scores, others, ids):
+     """The puzzles on which the first scores are higher, and those on which they are lower."""
+     return ([i for i in ids if scores.get(i, 0) > others.get(i, 0)],
+@@ -346,10 +389,11 @@
+             continue
+         gained, lost = compare(outcome[1], top[1], ids)
+         if gained:
++            own = {name: text for name, text in outcome[3].items() if top[3].get(name) != text}
+             parts.append(f"\n\n{outcome[2]} from the last reply scored {outcome[0]:.3f}. Against {top[2]} of that reply "
+                          f"({top[0]:.3f}) it did better on {json.dumps(gained)} and worse on {json.dumps(lost)}, so "
+-                         "something in it may be worth taking over. It was, in the place of solve.py:\n"
+-                         + clip(outcome[3]["solve.py"], 15000))
++                         "something in it may be worth taking over. Where it differed, its files were:\n"
++                         + clip(show(own), 15000))
+     return "".join(parts)
+ 
+ 
+@@ -360,7 +404,14 @@
+     runs = trials // size - 1  # without the run of solve.py itself
+     if calls > 1:
+         runs -= (calls - 2) + 1 + ALTERNATIVES
++    elif runs > 1:
++        runs -= 1  # for a tuned version
+     return max(0, min(ALTERNATIVES, runs))
++
++
++def room_for_tuned(trials, size, later):
++    """Whether a tuned version can be tried, with one run left for each later request and a spare one for the last."""
++    return trials >= size * (1 + (later + 1 if later > 0 else 0))
+ 
+ 
+ def alternatives_text(allowed):
+@@ -491,19 +542,42 @@
+         shutil.rmtree(folder, ignore_errors=True)
+ 
+ 
+-def explore(solver, script, practice, results):
++def explore(solver, script, practice, results, seconds):
++    """Run the analysis script; return what it printed and the solver files it left in the directory for tuned ones."""
+     folder = tempfile.mkdtemp()
+     try:
+         write_files(folder, {**solver, EXPLORE: script, "practice.json": json.dumps(practice),
+                              "results.json": json.dumps(results, default=str)})
++        os.mkdir(os.path.join(folder, TUNED))
+         # The memory limit makes a greedy script fail by itself, instead of taking the improver down with it.
+         command = ["sh", "-c", 'ulimit -v 800000; exec "$0" "$@"', sys.executable, "-u", EXPLORE]
+-        text, finished = run(command, folder, EXPLORE_SECONDS)
+-        return clip(text.strip(), EXPLORE_CHARS) + ("" if finished else "\n(stopped at the time limit)")
++        text, finished = run(command, folder, seconds)
++        text = clip(text.strip(), EXPLORE_CHARS) + ("" if finished else "\n(stopped at the time limit)")
++        try:
++            tuned = read_tuned(os.path.join(folder, TUNED))
++        except Exception as exc:
++            tuned = {}
++            text += f"\n(its tuned version could not be read: {exc!r})"
++        return text, tuned
+     except Exception as exc:
+-        return f"(could not be run: {exc!r})"
++        return f"(could not be run: {exc!r})", {}
+     finally:
+         shutil.rmtree(folder, ignore_errors=True)
++
++
++def read_tuned(folder):
++    tuned = {}
++    if not os.path.isdir(folder):
++        return tuned
++    for name in sorted(os.listdir(folder)):
++        path = os.path.join(folder, name)
++        if not name.endswith(".py") or name == EXPLORE or ALT.fullmatch(name) or not os.path.isfile(path):
++            continue
++        if os.path.getsize(path) > 100_000:
++            raise ValueError(f"{name} is larger than 100 KB")
++        with open(path, encoding="utf-8") as f:
++            tuned[name] = f.read()
++    return tuned
+ 
+ 
+ def run(command, folder, seconds):

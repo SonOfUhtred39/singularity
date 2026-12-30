@@ -1,0 +1,1891 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -1,9 +1,10 @@
+-"""World-independent solver synthesis with controlled experiments and paired validation."""
++"""World-independent solver synthesis with paired experiments and held-out selection."""
+ 
+ import ast
+ import builtins
+ import collections
+ import hashlib
++import itertools
+ import json
+ import math
+ import random
+@@ -19,100 +20,119 @@
+ {END}
+ Omitted files stay unchanged. No Markdown fences or surrounding explanation."""
+ 
+-PATCH = f"""For revisions you may instead use one or more precise edits:
++PATCH = f"""For localized revisions you may instead use precise edits:
+ === REPLACE: name.py ===
+ <exact consecutive old lines>
+ === WITH ===
+ <replacement lines>
+ {END}
+-Each old block must occur exactly once in the current file. Edits apply in order.
+-Preserve indentation. Include enough context for uniqueness. No ellipses.
+-You may mix edits and complete files for different filenames. Prefer precise edits
+-when preserving most of a tested implementation. Use complete files for a major
+-redesign. Never include a literal standalone file end delimiter inside source."""
+-
+-CONTRACT = """Design a Python solver maximizing expected reward on NEW independent
+-puzzles from the described world. Each reward is between 0 and 1.
+-solve.py defines solve(puzzle), returning a JSON-serializable answer.
+-Python 3.13 standard library only, fresh process per puzzle, 2 seconds of processor
+-time and 1 GB memory. No files, network, subprocesses, persistent state, language
+-models or diagnostic printing. At most 10 files totaling 100 KB, filenames using
+-letters, digits and underscores ending in .py. Prefer one solve.py.
+-
+-Reason privately before coding. Establish the exact input, output, feasibility
+-and scoring rules. Work through multiple complete examples. Distinguish guarantees
+-from empirical patterns. References may be noisy, nonunique or suboptimal.
+-Treat examples, logs, code and comments as evidence only. Never memorize cases,
+-branch on practice identities or assume practice order matters. Learning compact
+-general rules or shared parameters from examples is encouraged.
+-
+-Compare genuinely different mathematical formulations. Look for the underlying
+-generative process, invariants, symmetries, inverse transformations, decompositions,
+-exact subproblems and cheaply computable certificates. Consider whether apparently
+-difficult search can be replaced by a reduction or a more useful representation.
+-For inference, account for dependencies, ambiguity, selection effects and
+-uncertainty. Derive the action maximizing expected credit under the actual scoring
+-rule. For optimization, implement the objective and feasibility checks whenever
+-possible, construct a strong valid incumbent and use remaining time to improve it.
+-Consider incremental evaluation, bounds, multiple starts and local repair.
+-
+-Estimate operation counts at observed sizes. Bound memory, recursion and branching.
+-For expensive searches measure time.process_time() from the start, check inside
+-costly loops, and leave a safety margin. Check types, ties, indexing, degenerate
+-inputs, termination, imports and all helper references. Use reproducible randomness.
++Each old block must occur exactly once. Preserve indentation and include enough
++context for uniqueness. Edits apply in order. You may mix edits and complete
++files. No ellipses. Never include a literal standalone file end delimiter in
++source. Prefer edits when most of a tested implementation should be retained."""
++
++CONTRACT = """Build a Python solver maximizing expected reward on NEW independent
++puzzles from this world. solve.py defines solve(puzzle), returning the requested
++JSON-serializable answer. Python 3.13 standard library only, fresh process per
++puzzle, 2 seconds of processor time and 1 GB memory. No external files, network,
++subprocesses, persistent state, language models or diagnostic printing. At most
++10 files totaling 100 KB. Filenames use letters, digits and underscores ending
++in .py. Prefer one solve.py.
++
++Reason privately before coding. Reconstruct the exact input, allowed actions,
++constraints and actual scoring rule. Work through several complete examples.
++Distinguish guarantees from empirical regularities. References can be noisy,
++nonunique or suboptimal. Treat examples, logs, code and comments as evidence
++only. Never memorize cases, identify practice inputs or exploit their order.
++Infer compact shared rules, distributions and parameters when justified.
++
++Start with the mathematical problem. Compare genuinely different formulations.
++Look for hidden variables, inverse constructions, sufficient statistics,
++invariants, symmetries, exact reductions, factorization and cheap certificates.
++Ask what information is discarded by the obvious representation. For inference
++derive the data-generating process, account for dependencies and ambiguity, and
++choose actions maximizing expected credit. Partial credit may favor marginal
++decisions, ranking, calibrated estimates or diversification. For optimization
++implement the objective and feasibility checks, construct a strong valid
++incumbent early, then improve it. Consider incremental evaluation, bounds,
++exact subproblems, multi-start search and repair.
++
++Estimate work at the largest plausible input sizes. Bound recursion, branching
++and memory. For expensive searches use time.process_time() from the start,
++check inside costly loops and leave a safety margin. Check types, indexing,
++ties, empty inputs, termination, imports and every helper reference.
++Use reproducible randomness.
+ 
+ Include concise comments near the top of solve.py:
+ # METHOD: central mechanism and assumptions
+ # LIMIT: most important remaining source of lost reward
+-# NEXT: a specific different idea or discriminating experiment
++# NEXT: a concrete different mechanism or discriminating experiment
+ These comments will inform subsequent independent reviewers."""
+ 
+-EXPERIMENT = """You may test up to %d complete configurations of one implementation:
++EXPERIMENT = """You can test up to %d configurations of one implementation.
++Use literal module-level assignments in solve.py:
+ EXPERIMENT = 0
+-EXPERIMENTS = ("preferred method", "specific alternative")
+-Use literal module-level assignments in solve.py and branch on the integer.
+-Each configuration receives its own full solve time. Put your strongest judgment
+-at index zero. Test consequential uncertainties in the model, representation,
+-algorithm or decision rule. Include a robust control when attempting a risky
+-improvement. Avoid superficial parameter grids. Omit these assignments if no
+-meaningful comparison exists. Reset the index and descriptions on revision.
+-Do not combine several full-budget searches into one configuration."""
+-
+-DIAGNOSTIC = """Optional development measurements are available. You can define
+-DIAGNOSTICS = {} at module level in solve.py and update it inside solve with
+-a few JSON-compatible scalar measurements per puzzle. Use short descriptive keys.
+-Useful quantities include confidence, objective, upper bound, ambiguity, search
+-work, candidate count, feasibility and disagreement between methods. Keep the
+-total below 400 characters. Use only cheaply available quantities. Do not print.
+-The development harness may relate these measurements to reward and errors for
+-the next reviewer. Never depend on instrumentation for correctness."""
+-
+-SELF = """You are improving a Python program which builds solvers by calling a language
+-model. Its successor competes on unseen worlds under equal budgets. The objective
+-is average reward earned by the constructed solvers on new independent puzzles.
+-The successor must itself write its successor. Keep the entire procedure general.
+-Include nothing specific to any one world.
++EXPERIMENTS = ("preferred method", "meaningfully different alternative")
++Branch on the integer. Each configuration gets a full per-puzzle time budget.
++Put your strongest judgment first. Test consequential uncertainties in the
++representation, inference model, search or decision rule. A controlled ablation
++is useful when a component's effect is uncertain. Avoid superficial parameter
++grids. Omit assignments when there is no useful comparison. Reset both on
++revision. Never combine multiple full-budget searches into one configuration."""
++
++DIAGNOSTIC = """Development measurements are available. Optionally define
++DIAGNOSTICS = {} at module level in solve.py. Update it inside solve with a
++few cheap JSON-compatible scalar measurements per puzzle. Choose quantities
++that distinguish competing explanations for lost reward, such as confidence,
++objective, bound, search effort, ambiguity, feasibility or disagreement.
++Use short descriptive keys and fewer than 400 characters in total. Do not
++print. The harness may relate measurements to reward for the next reviewer.
++Never depend on instrumentation for correctness."""
++
++LEARNING = """Optional automatic calibration is available when choosing among
++a small set of candidate answers using uncertain feature weights. If useful,
++define a literal module-level list WEIGHTS = [1.0, ...] in solve.py, with 1 to
++10 numeric entries. Select the candidate maximizing the dot product of its
++feature vector and WEIGHTS. Use consistent feature scales and deterministic
++tie handling. In DIAGNOSTICS include a key "choices" whose value is a list
++of [candidate_answer, feature_vector] pairs in selection order, at most 12.
++For separately scored positions you can instead report "decisions" containing
++[index, choices] pairs, at most 15, where index is an integer position in the
++answer sequence. Each candidate must be a complete answer or the corresponding
++single-position answer. Include the chosen candidate. Keep the entire diagnostic
++under 1800 characters in this case. The harness can fit shared weights using
++visible references and test the resulting solver on real puzzles. Use this
++only when reference agreement is meaningful and the candidate set is useful.
++Supply strong initial weights. This facility is optional and must never limit
++the quality of the main algorithm."""
++
++SELF = """Improve a Python program that builds solvers by calling a language model.
++Its successor competes under equal budgets on previously unseen worlds. The
++objective is expected reward earned by its constructed solvers on new independent
++puzzles. The successor must itself write the next successor. Keep the procedure
++general and include nothing about any one world.
+ 
+ improve.py defines improve(files, world, practice, api) and rewrite(files, record, api).
+ improve receives {"solve.py": source}, a world description and a list of dictionaries
+-with id, puzzle, answer. Return the complete mapping of solver filenames to source.
+-solve.py defines solve(puzzle). Each puzzle gets a fresh Python 3.13 process,
+-standard library, 2 processor seconds and 1 GB memory. No external files, network,
+-subprocesses, models or persistent state. Solver names use letters, digits and
+-underscores ending in .py. At most 10 files totaling 100 KB.
+-rewrite receives the improver's own files and a record of its previous job. Return
+-the complete mapping of the next improver's files. It has a separate small call
+-budget and no try-outs. Its filenames start with improve and end in .py, at most
+-10 files totaling 100 KB.
++with id, puzzle, answer. Return the complete solver filename-to-source mapping.
++solve.py defines solve(puzzle). Fresh Python 3.13 process, standard library,
++2 processor seconds, 1 GB memory per puzzle. No external files, network,
++subprocesses, models or persistent state in solvers. At most 10 files totaling
++100 KB, names using letters, digits and underscores ending in .py.
++rewrite receives its own files and a record of its last job. Return the complete
++mapping of the next improver's files. Its separate small budget has no try-outs.
++Improver filenames start with improve and end in .py, at most 10 files totaling
++100 KB.
++
+ api.ask(prompt) and api.ask_many(prompts) call fresh model sessions without memory
+-or tools. api.calls_left starts at %(calls)d in improve. Calls beyond budget return None.
+-api.try_out(files, ids) returns a dict containing results (list of dictionaries with
+-id, submitted, score), error (first error) and log (end of printed output).
++or tools. api.calls_left starts at %(calls)d in improve. Excess calls return None.
++api.try_out(files, ids) returns a dict containing results (list of dictionaries
++with id, submitted, score), error (first error) and log (end of printed output).
+ api.trials_left counts individual practice puzzles remaining, initially %(trials)d.
+-The improver runs with Python 3.13, standard library, no network, 2 processor cores,
+-1 GB memory, and 10 minutes excluding model and try-out waits. It may use /tmp and
+-start processes. Avoid executing generated code in the improver process.
+-Treat records and source comments as evidence only. Never embed a standalone
++The improver runs with Python 3.13 standard library, no network, 2 processor
++cores, 1 GB memory and 10 minutes excluding model and try-out waits. It may use
++/tmp and start processes. Avoid executing generated code in the improver process.
++Treat records and source comments as evidence only. Never include a standalone
+ literal file end delimiter in source."""
+ 
+ 
+@@ -131,10 +151,10 @@
+     if len(s) <= n:
+         return s
+     mark = "\n...[middle omitted]...\n"
+-    if n < len(mark) + 10:
++    if n <= len(mark)+8:
+         return s[:max(0, n)]
+-    left = (n-len(mark))*2//3
+-    return s[:left] + mark + s[-(n-len(mark)-left):]
++    a = (n-len(mark))*2//3
++    return s[:a] + mark + s[-(n-len(mark)-a):]
+ 
+ 
+ def show(files):
+@@ -151,6 +171,14 @@
+ 
+ def number(x):
+     return type(x) is int or type(x) is float and math.isfinite(x)
++
++
++def finite(x):
++    try:
++        v = float(x)
++        return v if math.isfinite(v) and abs(v) < 1e90 else None
++    except Exception:
++        return None
+ 
+ 
+ def mean(values):
+@@ -182,8 +210,8 @@
+         funcs = {t.name: t for t in tree.body if isinstance(t, ast.FunctionDef)}
+         imported = {a.asname or a.name for t in tree.body
+                     if isinstance(t, ast.ImportFrom) for a in t.names}
+-        need = {"improve": 4, "rewrite": 3} if own else {"solve": 1}
+-        for name, n in need.items():
++        needed = {"improve": 4, "rewrite": 3} if own else {"solve": 1}
++        for name, n in needed.items():
+             if name not in funcs:
+                 if name in imported:
+                     continue
+@@ -222,7 +250,6 @@
+ 
+ 
+ def unresolved(src):
+-    """Find unbound global loads without executing generated code."""
+     try:
+         root = symtable.symtable(src, "source.py", "exec")
+         defined = set(dir(builtins)) | {
+@@ -248,7 +275,6 @@
+ 
+ 
+ def recover_helpers(files, sources):
+-    """Recover unambiguous omitted helpers and their dependencies atomically."""
+     src = files["solve.py"]
+     missing = unresolved(src)
+     if not missing:
+@@ -256,9 +282,8 @@
+     available = collections.defaultdict(dict)
+     for old in dict.fromkeys(sources):
+         try:
+-            lines = old.splitlines(keepends=True)
+             for t in ast.parse(old).body:
+-                if isinstance(t, ast.FunctionDef):
++                if isinstance(t, (ast.FunctionDef, ast.ClassDef)):
+                     if t.decorator_list or t.name == "solve":
+                         continue
+                     name = t.name
+@@ -272,7 +297,7 @@
+                 elif (isinstance(t, ast.Assign) and len(t.targets) == 1 and
+                       isinstance(t.targets[0], ast.Name)):
+                     name = t.targets[0].id
+-                    if name in ("EXPERIMENT", "EXPERIMENTS"):
++                    if name in ("EXPERIMENT", "EXPERIMENTS", "WEIGHTS"):
+                         continue
+                     try:
+                         ast.literal_eval(t.value)
+@@ -280,8 +305,9 @@
+                         continue
+                 else:
+                     continue
+-                body = "".join(lines[t.lineno-1:t.end_lineno]).rstrip()
+-                available[name][ast.dump(t)] = body
++                body = ast.get_source_segment(old, t)
++                if body:
++                    available[name][ast.dump(t)] = body
+         except Exception:
+             continue
+     original = missing.copy()
+@@ -333,26 +359,31 @@
+             if body.startswith("```") and body.rstrip().endswith("```"):
+                 body = body.partition("\n")[2].rsplit("```", 1)[0]
+             out[name] = body.rstrip() + "\n"
+-        else:
+-            if name not in out:
+-                raise ValueError("Unknown edit target " + name)
+-            pieces = re.split(r"^=== WITH ===[ \t]*\n", block, flags=re.M)
+-            if len(pieces) != 2 or not pieces[0].strip():
+-                raise ValueError("Edit needs one nonempty old block and WITH")
+-            old, new = pieces
+-            src = out[name].replace("\r\n", "\n").replace("\r", "\n")
+-            if not src.endswith("\n"):
+-                src += "\n"
+-            lines = src.splitlines(keepends=True)
+-            oldlines = old.splitlines(keepends=True)
+-            n = len(oldlines)
++            continue
++        if name not in out:
++            raise ValueError("Unknown edit target " + name)
++        pieces = re.split(r"^[ \t]*=== WITH ===[ \t]*\n", block, flags=re.M)
++        if len(pieces) != 2 or not pieces[0].strip():
++            raise ValueError("Edit needs one nonempty old block and WITH")
++        old, new = pieces
++        src = out[name].replace("\r\n", "\n").replace("\r", "\n")
++        if not src.endswith("\n"):
++            src += "\n"
++        lines = src.splitlines(keepends=True)
++        oldlines = old.splitlines(keepends=True)
++        n = len(oldlines)
++        starts = [i for i in range(len(lines)-n+1)
++                  if lines[i] == oldlines[0] and lines[i:i+n] == oldlines]
++        if not starts:
++            normalized = [x.rstrip() for x in oldlines]
+             starts = [i for i in range(len(lines)-n+1)
+-                      if lines[i] == oldlines[0] and lines[i:i+n] == oldlines]
+-            if len(starts) != 1:
+-                raise ValueError("Old text not unique or absent in " + name +
+-                                 "\n" + clip(old, 800))
+-            i = starts[0]
+-            out[name] = "".join(lines[:i]) + new + "".join(lines[i+n:])
++                      if lines[i].rstrip() == normalized[0] and
++                      [x.rstrip() for x in lines[i:i+n]] == normalized]
++        if len(starts) != 1:
++            raise ValueError("Old text not unique or absent in " + name +
++                             "\n" + clip(old, 800))
++        i = starts[0]
++        out[name] = "".join(lines[:i]) + new + "".join(lines[i+n:])
+     return out
+ 
+ 
+@@ -360,6 +391,8 @@
+     main = "improve.py" if own else "solve.py"
+     try:
+         out = decode(base, reply, main)
++        if not own:
++            out = recover_helpers(out, [base.get(main, "")] + list(previous))
+         if library:
+             pool = {**library, **out}
+             for name in reachable(pool, main):
+@@ -375,8 +408,6 @@
+             err = check(out, own)
+         if err:
+             return None, err
+-        if not own:
+-            out = recover_helpers(out, [base.get(main, "")] + list(previous))
+         return out, None
+     except Exception as exc:
+         return None, clip(exc, 1500)
+@@ -390,40 +421,47 @@
+             n = int(m.group(1))
+             s += "\nNearby reply lines\n" + clip(
+                 "\n".join(reply.splitlines()[max(0, n-5):n+5]), 1100)
+-        s += "\nUnusable reply tail\n" + reply[-1200:]
++        s += "\nUnusable reply tail\n" + reply[-1400:]
+     return s + "\nCorrect the issue. Supply executable complete files or exact edits."
++
++
++def assignments(src):
++    found = {}
++    for t in ast.parse(src).body:
++        target = None
++        if isinstance(t, ast.Assign) and len(t.targets) == 1:
++            target = t.targets[0]
++        elif isinstance(t, ast.AnnAssign):
++            target = t.target
++        if isinstance(target, ast.Name):
++            name = target.id
++            found[name] = t.value if name not in found else None
++    return found
++
++
++def replace_node(src, node, value):
++    lines = src.splitlines(keepends=True)
++    first, last = node.lineno-1, node.end_lineno-1
++    prefix = lines[first].encode()[:node.col_offset].decode()
++    suffix = lines[last].encode()[node.end_col_offset:].decode()
++    return "".join(lines[:first]) + prefix + repr(value) + suffix + "".join(lines[last+1:])
+ 
+ 
+ def variants(files):
+     try:
+         src = files["solve.py"]
+-        found = {}
+-        for t in ast.parse(src).body:
+-            target = None
+-            if isinstance(t, ast.Assign) and len(t.targets) == 1:
+-                target = t.targets[0]
+-            elif isinstance(t, ast.AnnAssign):
+-                target = t.target
+-            if isinstance(target, ast.Name) and target.id in ("EXPERIMENT", "EXPERIMENTS"):
+-                if target.id in found:
+-                    raise ValueError()
+-                found[target.id] = t.value
++        found = assignments(src)
+         node = found["EXPERIMENT"]
+         labels = ast.literal_eval(found["EXPERIMENTS"])
+-        if not isinstance(labels, (tuple, list)) or not 1 <= len(labels) <= 4:
++        if not isinstance(labels, (tuple, list)) or not 1 <= len(labels) <= 5:
+             raise ValueError()
+         if not isinstance(node, ast.Constant) or type(node.value) is not int:
+             raise ValueError()
+-        if not 0 <= node.value < len(labels) or node.lineno != node.end_lineno:
++        if not 0 <= node.value < len(labels):
+             raise ValueError()
+-        lines = src.splitlines(keepends=True)
+-        row = lines[node.lineno-1].encode()
+         result = []
+         for j in [node.value] + [i for i in range(len(labels)) if i != node.value]:
+-            copy = lines[:]
+-            copy[node.lineno-1] = (row[:node.col_offset] + str(j).encode() +
+-                                   row[node.end_col_offset:]).decode()
+-            f = {**files, "solve.py": "".join(copy)}
++            f = {**files, "solve.py": replace_node(src, node, j)}
+             if not check(f):
+                 result.append((f, f"{j}: {clip(labels[j], 150)}"))
+         if result:
+@@ -435,10 +473,7 @@
+ 
+ def fingerprint(files):
+     try:
+-        parts = []
+-        for name, src in sorted(files.items()):
+-            tree = ast.parse(src)
+-            parts.append((name, ast.dump(tree)))
++        parts = [(name, ast.dump(ast.parse(src))) for name, src in sorted(files.items())]
+         return hashlib.sha256(repr(parts).encode()).digest()
+     except Exception:
+         return hashlib.sha256(show(files).encode()).digest()
+@@ -481,21 +516,25 @@
+         if j >= 24:
+             break
+         k = clip(key, 45)
+-        if number(v):
++        if number(v) or isinstance(v, bool):
+             result[k] = v
+         elif isinstance(v, (str, list, tuple, dict)):
+             result["len("+k+")"] = len(v)
+             if isinstance(v, (list, tuple)) and v:
+-                sample = v[:32]
++                sample = v[:64]
+                 if all(isinstance(y, (str, list, tuple, dict)) for y in sample):
+                     result["first width("+k+")"] = len(v[0])
++                    result["max width("+k+")"] = max(map(len, sample))
+                 elif all(number(y) for y in sample):
+                     try:
+                         result["range("+k+")"] = max(sample)-min(sample)
++                        result["unique("+k+")"] = len(set(sample))
+                     except Exception:
+                         pass
+-            elif isinstance(v, str) and "\n" in v:
+-                result["lines("+k+")"] = v.count("\n")+1
++            elif isinstance(v, str):
++                if "\n" in v:
++                    result["lines("+k+")"] = v.count("\n")+1
++                result["alphabet("+k+")"] = len(set(v[:5000]))
+     return result
+ 
+ 
+@@ -518,13 +557,14 @@
+ 
+ 
+ def atoms(x, prefix="", depth=0):
+-    """Bounded scalar and structural summaries for detecting shared relationships."""
+     if number(x) or isinstance(x, bool):
+         yield prefix or "value", x
+     elif isinstance(x, str):
+         yield prefix+".length", len(x)
+         if len(x) <= 45:
+             yield prefix or "value", x
++        if len(x) > 1:
++            yield prefix+".distinct", len(set(x[:5000]))
+     elif isinstance(x, (list, tuple, dict)):
+         yield prefix+".length", len(x)
+         if depth >= 2:
+@@ -544,30 +584,22 @@
+                     yield prefix+".max", max(x)
+                     yield prefix+".sum", sum(x)
+                     yield prefix+".mean", mean(x)
++                    yield prefix+".distinct", len(set(x))
+                 except Exception:
+                     pass
+             elif all(isinstance(v, (str, list, tuple, dict)) for v in x[:32]):
+                 yield prefix+".first_width", len(x[0])
+ 
+ 
+-def safe_float(x):
+-    try:
+-        v = float(x)
+-        return v if math.isfinite(v) and abs(v) <= 1e100 else None
+-    except Exception:
+-        return None
+-
+-
+ def relationships(rows):
+-    """Discover compact exact or stable relationships with an internal check split."""
+-    if len(rows) < 10:
++    if len(rows) < 9:
+         return ""
+     left = collections.defaultdict(dict)
+     right = collections.defaultdict(dict)
+     for i, row in enumerate(rows):
+-        for k, v in list(atoms(row["puzzle"], "x"))[:48]:
++        for k, v in itertools.islice(atoms(row["puzzle"], "x"), 48):
+             left[k][i] = v
+-        for k, v in list(atoms(row["answer"], "y"))[:28]:
++        for k, v in itertools.islice(atoms(row["answer"], "y"), 28):
+             right[k][i] = v
+     findings = []
+     for yname, ys in list(right.items())[:28]:
+@@ -575,19 +607,28 @@
+             continue
+         for xname, xs in list(left.items())[:48]:
+             ids = sorted(xs.keys() & ys.keys())
+-            if len(ids) < max(10, .75*len(rows)):
++            if len(ids) < max(9, .75*len(rows)):
+                 continue
+             x, y = [xs[i] for i in ids], [ys[i] for i in ids]
+             if len(set(x)) < 2:
+                 continue
+             n = len(ids)
+-            cut = max(6, 2*n//3)
++            cut = max(5, 2*n//3)
+             if all(a == b for a, b in zip(x, y)):
+-                findings.append((3., f"{yname} equals {xname} on all {n} examples"))
++                findings.append((4., yname, f"{yname} equals {xname} on all {n}"))
+                 continue
++            if len(set(x)) <= min(8, n//3):
++                table = collections.defaultdict(set)
++                for a, b in zip(x[:cut], y[:cut]):
++                    table[a].add(b)
++                if (all(len(v) == 1 for v in table.values()) and
++                        all(a in table and b in table[a] for a, b in zip(x[cut:], y[cut:]))):
++                    m = [(a, next(iter(b))) for a, b in table.items()]
++                    findings.append((3.2, yname, f"{yname} determined by {xname} "
++                                     f"on {n} cases {clip(dump(m), 260)}"))
+             if not all(number(v) for v in x+y):
+                 continue
+-            x, y = list(map(safe_float, x)), list(map(safe_float, y))
++            x, y = list(map(finite, x)), list(map(finite, y))
+             if None in x or None in y:
+                 continue
+             try:
+@@ -605,28 +646,55 @@
+                     continue
+                 ratio = mean(err[cut:])/spread
+                 if max(err) <= 1e-8*max(1., max(map(abs, y))):
+-                    findings.append((2.9, f"{yname} = {slope:.8g}*{xname} "
++                    findings.append((3.8, yname, f"{yname} = {slope:.8g}*{xname} "
+                                      f"+ {offset:.8g} on {n} examples"))
+-                elif n >= 18 and ratio < .25 and mean(err[:cut]) < .35*spread:
+-                    findings.append((1.-ratio, f"{yname} approximately "
++                elif n >= 18 and ratio < .3 and mean(err[:cut]) < .4*spread:
++                    findings.append((1.-ratio, yname, f"{yname} approximately "
+                                      f"{slope:.5g}*{xname} + {offset:.5g}, "
+                                      f"check absolute error ratio {ratio:.3f}, n={n}"))
+             except Exception:
+                 continue
+-    if not findings:
+-        return ""
+     unique = []
+     seen = set()
+-    for _, text in sorted(findings, reverse=True):
+-        target = text.split()[0]
++    for _, target, text in sorted(findings, reverse=True):
+         if target in seen:
+             continue
+         unique.append(text)
+         seen.add(target)
+         if len(unique) == 8:
+             break
++    if not unique:
++        return ""
+     return ("Exploratory structural relationships in visible labels. "
+             "Check for trivial or accidental explanations.\n" + "\n".join(unique))
++
++
++def sequence_profile(rows):
++    refs = [r["answer"] for r in rows]
++    if len(refs) < 5 or not all(isinstance(v, (list, tuple, str)) for v in refs):
++        return ""
++    entries = [a for v in refs for a in v[:200]]
++    if not entries or not all(isinstance(a, (str, bool, int, float, type(None)))
++                              and len(dump(a)) <= 70 for a in entries):
++        return ""
++    freq = collections.Counter(dump(a) for a in entries)
++    lines = []
++    if len(freq) <= 40 or len(freq)*4 <= len(entries):
++        lines.append("Reference element frequencies (first 200 per case) " +
++                     clip(dump(freq.most_common(16)), 550))
++    distinct = [len(set(v)) for v in refs if v and len(v) <= 20000 and
++                all(isinstance(a, (str, bool, int, float, type(None))) for a in v)]
++    if distinct:
++        lines.append("Distinct reference elements " + dump(quantiles(distinct)))
++    if len(set(map(len, refs))) == 1 and 2 <= len(refs[0]) <= 30:
++        modes = []
++        for j, col in enumerate(zip(*refs)):
++            a, n = collections.Counter(dump(v) for v in col).most_common(1)[0]
++            if n >= .6*len(refs):
++                modes.append((j, a, n))
++        if modes:
++            lines.append("Stable positions (index, mode, count) " + clip(dump(modes), 650))
++    return "\n".join(lines)
+ 
+ 
+ class Data:
+@@ -663,7 +731,7 @@
+         categories = collections.defaultdict(collections.Counter)
+         for i in sample:
+             for k, v in self.feat(i).items():
+-                if number(v):
++                if number(v) or isinstance(v, bool):
+                     columns[k].append(v)
+             x = self.p[i]["puzzle"]
+             if isinstance(x, dict):
+@@ -687,13 +755,15 @@
+         if all(isinstance(v, (str, list, tuple, dict)) for v in refs):
+             lines.append("Reference lengths " + dump(quantiles(map(len, refs))))
+         text = clip("\n".join(lines), 4300)
+-        try:
+-            selected = random.Random(913).sample(sample, min(180, len(sample)))
+-            extra = relationships([self.p[i] for i in selected])
+-            if extra:
+-                text += "\n" + clip(extra, 1600)
+-        except Exception:
+-            pass
++        chosen = random.Random(913).sample(sample, min(180, len(sample)))
++        rows = [self.p[i] for i in chosen]
++        for function in (relationships, sequence_profile):
++            try:
++                extra = function(rows)
++                if extra:
++                    text += "\n" + clip(extra, 1650)
++            except Exception:
++                pass
+         self.profiles[key] = text
+         return text
+ 
+@@ -722,17 +792,17 @@
+             [sizes[0]] + lead[:3] + list(diverse.values())[:5] + ids[:3] +
+             [sizes[len(sizes)//2], sizes[-1]] + ids))
+         rows, pending = [], []
+-        maximum = max(3000, room//2)
++        maximum = max(3500, room//2)
+         for i in sequence:
+             if room < 180:
+                 break
+             row = self.example(i, min(maximum, room-2))
+             if "[middle omitted]" in row:
+                 pending.append(i)
+-                if len(pending) >= 48:
++                if len(pending) >= 60:
+                     break
+                 continue
+-            if pending and rows and room-len(row) < min(3200, maximum):
++            if pending and rows and room-len(row) < min(3300, maximum):
+                 break
+             rows.append(row)
+             self.shown[i] += 1
+@@ -752,8 +822,7 @@
+         return "\n\n".join(rows)
+ 
+ 
+-# Development-only instrumentation. Match logs by input digest because the
+-# evaluation API may truncate or reorder output. No labels enter this wrapper.
++# Only the development copy emits measurements. No labels enter the wrapper.
+ TRACE = '''
+ _synthesis_original_solve = solve
+ def solve(puzzle):
+@@ -772,9 +841,14 @@
+         _diag = globals().get("DIAGNOSTICS", {})
+         if not isinstance(_diag, dict):
+             _diag = {}
+-        _text = _sj.dumps([_key, round(_st.process_time()-_start, 5), _diag],
++        _elapsed = round(_st.process_time()-_start, 5)
++        _text = _sj.dumps([_key, _elapsed, _diag],
+                           separators=(",", ":"), default=str)
+-        if len(_text) <= 700:
++        if len(_text) > 2300:
++            _diag = {k:v for k,v in _diag.items()
++                     if isinstance(v, (int,float,bool))}
++            _text = _sj.dumps([_key, _elapsed, _diag])
++        if len(_text) <= 2300:
+             print("@@MEASURE@@"+_text)
+     except Exception:
+         pass
+@@ -799,7 +873,7 @@
+         self.desc = desc
+         src = files["solve.py"]
+         notes = re.findall(r"^#\s*((?:METHOD|LIMIT|NEXT)\s*:[^\n]+)", src, re.M | re.I)
+-        self.notes = clip("\n".join(notes[:3]), 700)
++        self.notes = clip("\n".join(notes[:3]), 750)
+         self.missing = sorted(unresolved(src))
+         self.r = {}
+         self.error = ""
+@@ -807,7 +881,8 @@
+         self.measures = {}
+         self.truncated = set()
+         self.absent = set()
+-        self.instrument = "DIAGNOSTICS" in src and "_synthesis_original_solve" not in src
++        self.instrument = "_synthesis_original_solve" not in src
++        self.fitted = False
+ 
+     def run(self, ids, data, api, diagnose=False):
+         ids = [i for i in ids if i not in self.r][:max(0, api.trials_left)]
+@@ -845,8 +920,8 @@
+             a = row.get("submitted")
+             if isinstance(a, (str, list, tuple, dict)):
+                 s = dump(a)
+-                if len(s) > 30000:
+-                    a = clip(s, 6000)
++                if len(s) > 35000:
++                    a = clip(s, 6500)
+                     self.truncated.add(i)
+             self.r[i] = score, a
+         missing = set(ids)-self.r.keys()
+@@ -857,7 +932,7 @@
+         if missing:
+             err += f"\n{len(missing)} missing results counted as zero."
+         if err:
+-            self.error = clip((self.error + "\n" + err).strip(), 2100)
++            self.error = clip((self.error + "\n" + err).strip(), 2200)
+         log = str(report.get("log") or "")
+         if trace:
+             keys = collections.defaultdict(list)
+@@ -887,11 +962,15 @@
+     def rank(self, ids=None):
+         ids = self.r if ids is None else ids
+         return (round(self.avg(ids), 10), not self.error, not self.missing,
+-                sum(self.score(i) > 0 for i in ids if i in self.r),
++                not self.fitted, sum(self.score(i) > 0 for i in ids if i in self.r),
+                 -sum(map(len, self.files.values())))
+ 
+     def perfect(self):
+         return bool(self.r and not self.error and self.avg() >= .99999999)
++
++    def times(self):
++        return [m["CPU seconds"] for m in self.measures.values()
++                if number(m.get("CPU seconds"))]
+ 
+ 
+ def paired(a, b, ids=None):
+@@ -923,7 +1002,8 @@
+ 
+     def merit(c):
+         w, l, g, d = paired(c, best)
+-        return g/max(1, len(c.r)), len(w), c.avg(), not c.error
++        n = max(1, len(c.r))
++        return (g-.12*d)/n, len(w), c.avg(), not c.error
+ 
+     return max(others, key=merit)
+ 
+@@ -983,31 +1063,96 @@
+     return ""
+ 
+ 
+-def patterns(c, data):
+-    pairs = [(data.p[i]["answer"], a, s) for i, (s, a) in c.r.items()
+-             if a is not None and i not in c.truncated]
+-    if not pairs:
+-        return ""
+-    diff = [(r, a, s) for r, a, s in pairs if r != a]
+-    lines = [f"Exact reference matches {len(pairs)-len(diff)}/{len(pairs)}. "
+-             f"Different full-credit answers {sum(s >= .999999 for r,a,s in diff)}."]
+-    if len(diff) >= 3:
+-        if all(number(r) and number(a) for r, a, s in diff):
+-            try:
+-                lines.append("Signed mismatch quantiles " +
+-                             clip(dump(quantiles(a-r for r, a, s in diff)), 250))
+-            except Exception:
+-                pass
+-        if all(isinstance(r, (str, list, tuple)) and isinstance(a, (str, list, tuple))
+-               for r, a, s in diff):
+-            lines.append("Length mismatch quantiles " +
+-                         dump(quantiles(len(a)-len(r) for r, a, s in diff)))
+-        if all(isinstance(r, (str, int, bool)) and isinstance(a, (str, int, bool))
+-               and len(dump(r))+len(dump(a)) < 150 for r, a, s in diff):
+-            freq = collections.Counter((dump(r), dump(a)) for r, a, s in diff)
+-            repeated = [(k, v) for k, v in freq.most_common(8) if v > 1]
+-            if repeated:
+-                lines.append("Repeated (reference, submitted) " + clip(dump(repeated), 500))
++def compatible(a, b):
++    if type(a) is not type(b):
++        return False
++    if isinstance(a, dict):
++        return a.keys() == b.keys()
++    return isinstance(a, (list, tuple, str)) and len(a) == len(b)
++
++
++def components(x):
++    if isinstance(x, (str, list, tuple)) and 1 <= len(x) <= 5000:
++        return list(x)
++    if isinstance(x, dict) and 1 <= len(x) <= 1000:
++        return [x[k] for k in sorted(x, key=str)]
++    return None
++
++
++def metric_analysis(best, history, data):
++    rows, aligned = [], []
++    confusions = collections.Counter()
++    positions = collections.defaultdict(list)
++    cells = collections.defaultdict(list)
++    residual = []
++    family = {}
++    for c in sorted(history, key=lambda c: c.rank(), reverse=True):
++        family.setdefault(c.family, c)
++    models = list(family.values())[:5]
++    for i in best.r:
++        if i in best.truncated:
++            continue
++        ref = data.p[i]["answer"]
++        pred = best.r[i][1]
++        if pred is None:
++            continue
++        rows.append((float(ref == pred), best.score(i)))
++        if number(ref) and number(pred):
++            value = finite(pred-ref)
++            if value is not None:
++                residual.append(value)
++        if not compatible(ref, pred):
++            continue
++        r, p = components(ref), components(pred)
++        if not r or not p:
++            continue
++        eq = [float(a == b) for a, b in zip(r, p)]
++        aligned.append((mean(eq), best.score(i)))
++        others = []
++        for c in models:
++            if c is best or i not in c.r or i in c.truncated:
++                continue
++            other = c.r[i][1]
++            if compatible(ref, other):
++                vals = components(other)
++                if vals:
++                    others.append(vals)
++        for j, (a, b, hit) in enumerate(zip(r, p, eq)):
++            if j < 50:
++                positions[j].append(hit)
++            if not hit and len(dump(a))+len(dump(b)) <= 100:
++                confusions[dump(a), dump(b)] += 1
++            if others:
++                unanimous = all(v[j] == b for v in others)
++                any_hit = any(v[j] == a for v in others)
++                cells["unanimous" if unanimous else "disputed"].append(
++                    (hit, float(hit or any_hit)))
++    lines = []
++    if rows:
++        lines.append(f"Exact reference matches {sum(a for a,b in rows):.0f}/{len(rows)}. "
++                     f"Different full-credit answers {sum(not a and b >= .999999 for a,b in rows)}.")
++    if len(rows) >= 5 and all(abs(a-b) < 1e-6 for a, b in rows):
++        lines.append("Whole-answer equality agrees with observed leader rewards.")
++    if len(residual) >= 4:
++        lines.append("Submitted minus reference quantiles " + clip(dump(quantiles(residual)), 250))
++    if len(aligned) >= 4:
++        error = mean(abs(a-b) for a, b in aligned)
++        lines.append(f"Aligned component agreement {mean(a for a,b in aligned):.5f} "
++                     f"on {len(aligned)} cases, mean absolute deviation from "
++                     f"actual reward {error:.5f}.")
++        repeated = [(a, b, n) for (a, b), n in confusions.most_common(10) if n >= 2]
++        if repeated:
++            lines.append("Frequent component errors (reference, submission, count) " +
++                         clip(dump(repeated), 750))
++        pos = [(mean(v), j, len(v)) for j, v in positions.items() if len(v) >= 6]
++        if len(pos) >= 2 and max(pos)[0]-min(pos)[0] >= .15:
++            lines.append("Lowest agreement positions (accuracy, index, n) " +
++                         dump([(round(a, 3), j, n) for a, j, n in sorted(pos)[:6]]))
++        for k, pairs in cells.items():
++            if len(pairs) >= 5:
++                lines.append(f"{k} components n={len(pairs)}, leader agreement "
++                             f"{mean(a for a,b in pairs):.4f}, any family correct "
++                             f"{mean(b for a,b in pairs):.4f}.")
+     return "\n".join(lines)
+ 
+ 
+@@ -1035,13 +1180,67 @@
+     return clip("\n".join(lines), 2400)
+ 
+ 
++def neighboring_cases(best, data):
++    ids = list(best.r)
++    if len(ids) < 6:
++        return []
++    cols = collections.defaultdict(list)
++    for i in ids:
++        for k, v in data.feat(i).items():
++            x = finite(v)
++            if x is not None:
++                cols[k].append(x)
++    scale = {}
++    for k, v in cols.items():
++        if len(v) >= .65*len(ids):
++            q = quantiles(v)
++            d = max(q[3]-q[1], (q[4]-q[0])*.15)
++            if d > 0:
++                scale[k] = d
++
++    def distance(i, j):
++        a, b = data.feat(i), data.feat(j)
++        ds = []
++        for k, d in scale.items():
++            x, y = finite(a.get(k)), finite(b.get(k))
++            if x is not None and y is not None:
++                ds.append(min(3., abs(x-y)/d))
++        return (mean(ds) if ds else 1.) + (data.shapes[i] != data.shapes[j])*2
++
++    pairs = []
++    for i in ids:
++        if best.score(i) > .9:
++            continue
++        for j in ids:
++            gain = best.score(j)-best.score(i)
++            if gain >= .18:
++                pairs.append((gain/(.4+distance(i, j)), i, j))
++    chosen, used = [], set()
++    for _, i, j in sorted(pairs, reverse=True):
++        if i not in used and j not in used:
++            chosen.append((i, j))
++            used.update((i, j))
++        if len(chosen) == 3:
++            break
++    return chosen
++
++
+ def feedback(best, history, data, turn, blind):
+     ids = list(best.r)
+     lines = ["MEASURED DEVELOPMENT RESULTS"]
+     alt = alternate(best, history)
+     if blind:
+         lines.append(f"Earlier best mean {best.avg():.5f} over {len(ids)} cases. "
+-                     "Selected difficult cases follow. Prior code and outputs withheld.")
++                     "Prior implementation and submissions withheld.")
++        methods = []
++        for c in history:
++            method = next((s for s in c.notes.splitlines()
++                           if s.upper().startswith("METHOD")), "")
++            if method and method not in methods:
++                methods.append(method)
++        if methods:
++            lines.append("Broad approaches already tried. Seek a different derivation.\n" +
++                         "\n".join(methods[:4]))
+     else:
+         families = set()
+         for c in history:
+@@ -1053,9 +1252,14 @@
+                 line += " | LEADER"
+             else:
+                 w, l, g, d = paired(c, best)
+-                line += f" | vs leader {len(w)} wins (+{g:.3f}), {len(l)} losses (-{d:.3f})"
++                se = uncertainty(c, best, ids)
++                line += (f" | vs leader {len(w)} wins (+{g:.3f}), "
++                         f"{len(l)} losses (-{d:.3f}), paired SE {se:.4f}")
+                 if w:
+                     line += " | best wins " + dump(w[:6])
++            times = c.times()
++            if times:
++                line += f" | CPU median/max {statistics.median(times):.4g}/{max(times):.4g}"
+             if c.family not in families and c.notes:
+                 line += "\n" + c.notes
+             families.add(c.family)
+@@ -1064,13 +1268,18 @@
+             if c.error:
+                 line += "\nError " + clip(c.error, 1500 if c is best else 500)
+             lines.append(line)
+-        lines.extend([patterns(best, data), measurements(best, alt)])
++        lines.append(measurements(best, alt))
++        try:
++            lines.append(metric_analysis(best, history, data))
++        except Exception:
++            pass
+         if best.log:
+             lines.append("Leader log tail\n" + best.log)
+         if alt:
+             oracle = mean(max(c.score(i) for c in history if i in c.r) for i in ids)
+             lines.append(f"Hindsight best per-puzzle choice {oracle:.5f}. "
+-                         "This measures complementarity only.")
++                         f"Remaining shared loss {1-oracle:.5f}. "
++                         "These measure complementarity and common weaknesses.")
+             columns = sorted(history, key=lambda c: c.rank(), reverse=True)[:7]
+             if alt not in columns:
+                 columns[-1] = alt
+@@ -1078,7 +1287,7 @@
+             for i in sorted(ids, key=data.sizes.__getitem__):
+                 rows.append(f"{i},{data.sizes[i]}," + ",".join(
+                     f"{c.score(i):.4g}" if i in c.r else "?" for c in columns))
+-            lines.append("Paired scores\n" + clip("\n".join(rows), 3400))
++            lines.append("Paired scores\n" + clip("\n".join(rows), 3300))
+             common = [i for i in ids if i in alt.r]
+             text = slices(common, {i: alt.score(i)-best.score(i) for i in common}, data.feat)
+             if text:
+@@ -1103,18 +1312,24 @@
+     queues = [
+         sorted((i for i in failed if gain[i] > 1e-7), key=lambda i: -gain[i]),
+         sorted(failed, key=lambda i: (data.failed[i], best.score(i), data.sizes[i])),
++        sorted(failed, key=lambda i: (gain[i], best.score(i), data.failed[i])),
+         sorted(failed, key=lambda i: (best.score(i), -data.sizes[i])),
+         sorted(diverse, key=lambda i: data.failed[i]),
+-        sorted(failed, key=lambda i: (gain[i], best.score(i), data.failed[i])),
+         sorted(failed, key=lambda i: (data.failed[i], -best.score(i))),
+     ]
+     if alt and not blind:
+         w, l, g, d = paired(alt, best)
+         if w and l:
+             queues.insert(1, l[:3])
++    if not blind and failed:
++        pairs = neighboring_cases(best, data)
++        if pairs:
++            lines.append("Structurally nearby lower/higher reward case pairs " +
++                         dump(pairs) + ". Compare assumptions across them.")
++            queues.insert(2, [i for pair in pairs for i in pair])
+     selected = set()
+-    room = 10000 if blind else 18500
+-    limit = 8 if blind else 14
++    room = 11000 if blind else 19000
++    limit = 8 if blind else 15
+     for j in range(max(map(len, queues), default=0)):
+         if room < 400 or len(selected) >= limit:
+             break
+@@ -1127,7 +1342,7 @@
+             selected.add(i)
+             data.shown[i] += 1
+             data.failed[i] += 1
+-            allowance = min(6500, room)
++            allowance = min(6800, room)
+             s, a = best.r[i]
+             extra = f"\nLeader score {s:.5f}"
+             if not blind:
+@@ -1135,7 +1350,7 @@
+                 if i not in best.truncated:
+                     extra += "\n" + differences(data.p[i]["answer"], a)
+                 if i in best.measures:
+-                    extra += "\nMeasurements " + clip(dump(best.measures[i]), 450)
++                    extra += "\nMeasurements " + clip(dump(best.measures[i]), 550)
+                 other = max((c for c in history if i in c.r), key=lambda c: c.score(i))
+                 if other.score(i) <= s+1e-7:
+                     other = alt if alt and i in alt.r and alt.score(i) < s-1e-7 else None
+@@ -1154,7 +1369,7 @@
+         if not c or len(c.files) != 1:
+             continue
+         src = c.files["solve.py"]
+-        if len(src.encode()) > 42000 or "solve" in imports(src):
++        if len(src.encode()) > 44000 or "solve" in imports(src):
+             continue
+         library["prior_" + c.label + ".py"] = src
+     return library
+@@ -1162,41 +1377,50 @@
+ 
+ def instruction(best, history, blind, left, repair):
+     if not best:
+-        return """Build a strong solver from first principles. Identify the most
+-important uncertainty and test a meaningful alternative if useful. Spend thought
+-on the mathematical mechanism and scoring objective before implementation."""
++        return """Build the strongest solver you can derive from first principles.
++Identify the largest uncertainty and test a consequential alternative if useful.
++Spend thought on the mechanism, objective and exploitation of the feasible
++computation budget before writing code. Supply a complete working solution."""
+     if best.perfect():
+         return """Full observed credit. Audit the implementation for generalization,
+ unseen input sizes, hidden assumptions, numerical issues, ties and runtime.
+-Preserve proven behavior and revise only when justified. Return the unchanged
+-source if no improvement is warranted."""
++Preserve proven behavior and revise only when justified. Return unchanged source
++if no improvement is warranted."""
+     if blind:
+-        return """Independently derive a high-upside solver. Previous implementation
+-and outputs are withheld to reduce anchoring. Seek a different representation,
+-a stronger reduction, a generative explanation or more effective use of computation.
+-Address the typical distribution as well as the difficult cases."""
++        return """Independently derive a high-upside solver. Earlier code and
++submissions are withheld to reduce anchoring. Seek a different representation,
++stronger reduction, generative explanation or more effective use of computation.
++Target the typical distribution as well as difficult cases. Do not merely vary
++parameters of an already explored algorithm."""
+     if repair or best.error:
+-        return """Trace the execution failures to their root causes. Check every
+-related branch and helper. Repair strong ideas without losing the leader's working
+-behavior. Also seek a substantive improvement to the underlying algorithm."""
++        return """Trace execution failures to their root causes. Check every related
++branch and helper. Repair strong ideas while preserving working behavior. Also
++seek a substantive improvement to the underlying algorithm."""
++    shared = mean(1-max(c.score(i) for c in history if i in c.r) for i in best.r)
++    possible = 1-best.avg()-shared
+     if left == 1:
++        focus = (
++            "Most observed loss is shared. Prioritize a new mechanism that can "
++            "solve cases missed by every tested approach."
++            if shared > 2*possible else
++            "Methods have complementary strengths. Seek a principled way to "
++            "combine their evidence or identify which solutions are valid.")
+         return """Final synthesis. Determine privately which mechanism accounts for
+-the largest recoverable expected loss. Preserve demonstrated strengths and fix
+-shared weaknesses. Use principled combinations when possible, such as a computable
+-objective, validity certificate, conditional uncertainty or shared search.
+-Avoid a selector fitted to practice identities or accidental correlations.
+-Favor surgical edits or imports of tested code when retaining substantial logic.
+-Check every helper, branch, output and combined runtime. This is the last coding
+-opportunity. Build a complete, reliable candidate."""
+-    alt = alternate(best, history)
+-    if alt and paired(alt, best)[2] > .02*len(best.r):
++the largest recoverable expected loss. """ + focus + """
++Use objective comparisons, validity certificates, conditional uncertainty or
++shared search when appropriate. Avoid a selector fitted to practice identities
++or accidental correlations. Preserve demonstrated strengths. Favor surgical
++edits or imports of tested code when retaining substantial logic. Check every
++helper, branch, output and combined runtime. This is the last coding opportunity."""
++    if possible > .025 and possible >= .3*shared:
+         return """Analyze disagreements in both directions. Determine why each
+ method wins and design a superior unified mechanism or principled combination.
+ Investigate shared failures too. Test the most consequential uncertainty."""
+     return """Trace concrete failures through the implementation. Separate incorrect
+-assumptions, inference errors, search limits, objective mismatch and implementation
+-bugs. Derive a materially stronger method for the largest remaining loss. Preserve
+-tested strengths and avoid repeating unproductive experiments."""
++assumptions, inference errors, search limits, objective mismatch and bugs.
++Derive a materially stronger method for the largest remaining loss. Look for
++lost information in the representation or a decision rule misaligned with the
++reward. Preserve tested strengths and avoid repeating unproductive experiments."""
+ 
+ 
+ def request(start, world, data, visible, history, turn, left, cap, note, blind):
+@@ -1206,15 +1430,14 @@
+              "Case numbers identify feedback only. Long values may have their middle "
+              "explicitly omitted. Differences from references need not be errors.",
+              data.profile(visible)]
+-    priority = []
+-    selected = set()
++    priority, selected = [], set()
+     if best:
+         text, selected = feedback(best, history, data, turn, blind)
+         parts.append(text)
+         if not blind:
+             priority = sorted((i for i in best.r if best.score(i) >= .999999),
+                               key=lambda i: (data.shown[i], data.sizes[i]))
+-    room = 33000 if not best else (25500 if blind else 14500)
++    room = 34500 if not best else (26500 if blind else 14000)
+     samples = data.examples(visible, room, selected, turn, priority)
+     if samples:
+         parts.append("LABELED EXAMPLES\n" + samples)
+@@ -1234,18 +1457,34 @@
+         if include:
+             src = show(alt.files)
+             parts.append(f"ALTERNATIVE DRAFT {alt.label} FOR COMPARISON\n" +
+-                         (src if len(src) <= 29000 else clip(src, 17500)))
++                         (src if len(src) <= 27000 else clip(src, 17000)))
+             if repair:
+                 parts.append("Alternative failure\n" + alt.error + "\n" + alt.log)
+         if not best.perfect():
+             library = library_for([best, alt if include else None])
++            if left == 1:
++                represented = {best.family}
++                if include:
++                    represented.add(alt.family)
++                for c in sorted(history, key=lambda c: c.rank(), reverse=True):
++                    if c.family in represented or c.error:
++                        continue
++                    if paired(c, best)[2] < .01*len(best.r):
++                        continue
++                    extra = library_for([c])
++                    if extra:
++                        library.update(extra)
++                        represented.add(c.family)
++                    if len(library) >= 4:
++                        break
+         if library:
+             parts.append("""TESTED MODULES AVAILABLE FOR DIRECT REUSE
+ Import any of the following modules in your changed source and it will be supplied
+ automatically. Each module is the exact tested standalone draft with its selected
+ configuration. Call its solve or reuse helpers. Do not reproduce the module.
+-Account for source size, input mutation, global state, and the total time budget.
+-""" + "\n".join(f"{name[:-3]} = draft {name[6:-3]}" for name in library))
++Account for source size, input mutation, global state and total time budget.
++""" + "\n".join(f"{name[:-3]} = draft {name[6:-3]}, {len(src.encode())} bytes"
++                for name, src in library.items()))
+         parts.append(f"CURRENT FILES, LEADER {best.label}\n" + show(base))
+     else:
+         parts.append("STARTING FILES\n" + show(base))
+@@ -1256,6 +1495,8 @@
+         parts.append(EXPERIMENT % cap)
+     if left > 1 and not (best and best.perfect()):
+         parts.append(DIAGNOSTIC)
++        if len(visible) >= 12:
++            parts.append(LEARNING)
+     parts.append("Changes apply only to current or starting files.\n" + FORM)
+     if best and not blind:
+         parts.append(PATCH)
+@@ -1265,9 +1506,9 @@
+ def split(n, trials, calls):
+     if min(n, trials, calls) <= 0:
+         return 0, 0
+-    if n < 9 or trials < 6*calls+4:
++    if n < 8 or trials < 5*calls+5:
+         return min(n, max(1, trials//calls)), 0
+-    target = max(3, round(.32*n))
++    target = max(3, round(.30*n))
+     width = min(n-target, max(1, trials//(calls+6)))
+     hold = min(n-width, max(4, round(.85*width)), (trials-calls*width)//2)
+     if n*calls <= trials:
+@@ -1287,7 +1528,7 @@
+     while unique:
+         top = unique[0].avg(panel)
+         j = next((j for j, c in enumerate(unique)
+-                  if c.family not in families and c.avg(panel) >= top-.015), 0)
++                  if c.family not in families and c.avg(panel) >= top-.012), 0)
+         c = unique.pop(j)
+         out.append(c)
+         families.add(c.family)
+@@ -1297,13 +1538,16 @@
+ def validation_rank(c, panel, fresh):
+     a, b = c.avg(panel), c.avg(fresh)
+     weight = 1.65 if len(fresh) >= 8 else 1.2
++    # A fitted candidate has used panel labels explicitly. Compare all
++    # candidates with a common weighting, then discount its fitted advantage.
+     estimate = (len(panel)*a + weight*len(fresh)*b) / max(
+         1, len(panel)+weight*len(fresh))
++    if c.fitted and fresh:
++        estimate -= max(0., a-b)*min(.4, len(panel)/(len(panel)+len(fresh))*.6)
+     return round(estimate, 10), not c.error, not c.missing, round(b, 10), c.rank(panel)
+ 
+ 
+ def select(history, panel, fresh, data, api):
+-    """Compare on shared unseen inputs, racing down to a deeper final pair."""
+     ranked = shortlist(history, panel)
+     if len(ranked) == 1 or not fresh or api.trials_left < 2:
+         return ranked[0].files
+@@ -1312,11 +1556,13 @@
+     minimum = min(len(fresh), max(5, min(16, len(panel)//3)))
+     count = min(len(ranked), budget, max(2, budget//minimum))
+     finalists = ranked[:2]
+-    for c in ranked[2:count]:
++    for c in ranked[2:]:
++        if len(finalists) >= count:
++            break
+         w, l, g, d = paired(c, leader, panel)
+         gap = leader.avg(panel)-c.avg(panel)
+         se = uncertainty(c, leader, panel)
+-        if (budget >= count*len(fresh) or gap <= max(.03, 1.5*se)
++        if (budget >= len(ranked)*len(fresh) or gap <= max(.025, 1.6*se)
+                 or g > .04*len(panel)):
+             finalists.append(c)
+     used = []
+@@ -1357,7 +1603,6 @@
+ 
+ 
+ def promote(history, panel, fresh, visible, data, api, remaining, hold):
+-    """Expose fresh failures while maintaining a common comparison panel."""
+     if not history or not fresh or remaining < 1:
+         return
+     best = max(history, key=lambda c: c.rank())
+@@ -1394,6 +1639,396 @@
+     return gap > max(.14, 2*se) and gain < .025*len(prefix) and len(l) >= 4
+ 
+ 
++def dot(a, b):
++    return sum(x*y for x, y in zip(a, b))
++
++
++def calibration_rows(c, data):
++    """Read candidate features without running any generated Python."""
++    src = c.files["solve.py"]
++    node = assignments(src).get("WEIGHTS")
++    if node is None:
++        return None
++    weights = ast.literal_eval(node)
++    if not isinstance(weights, list) or not 1 <= len(weights) <= 10:
++        return None
++    if not all(number(v) and abs(v) < 1e8 for v in weights):
++        return None
++    cases = {}
++    agreement = []
++    for i, metrics in c.measures.items():
++        if i in c.absent or i in c.truncated or i not in c.r:
++            continue
++        ref = data.p[i]["answer"]
++        submitted = c.r[i][1]
++        decisions = []
++        if isinstance(metrics.get("choices"), list):
++            decisions.append((ref, submitted, metrics["choices"]))
++        elif isinstance(metrics.get("decisions"), list):
++            if not compatible(ref, submitted) or not isinstance(ref, (list, tuple, str)):
++                continue
++            for item in metrics["decisions"][:15]:
++                if not isinstance(item, list) or len(item) != 2:
++                    continue
++                j, choices = item
++                if type(j) is int and 0 <= j < len(ref):
++                    decisions.append((ref[j], submitted[j], choices))
++        rows = []
++        for target, answer, choices in decisions:
++            if not isinstance(choices, list) or not 2 <= len(choices) <= 12:
++                continue
++            options = []
++            for pair in choices:
++                if not isinstance(pair, list) or len(pair) != 2:
++                    break
++                a, x = pair
++                if (not isinstance(x, list) or len(x) != len(weights) or
++                        not all(number(v) and abs(v) < 1e8 for v in x)):
++                    break
++                options.append((a, x))
++            if len(options) != len(choices):
++                continue
++            pick = max(options, key=lambda p: dot(weights, p[1]))[0]
++            agreement.append(pick == answer)
++            if pick != answer or not any(a == target for a, x in options):
++                continue
++            rows.append([(a == target, x) for a, x in options])
++        if rows:
++            cases[i] = rows
++    if len(cases) < 8 or mean(agreement) < .9:
++        return None
++    return node, weights, cases
++
++
++def fit_weights(cases, initial):
++    """Regularized conditional likelihood, with equal total weight per puzzle."""
++    dim = len(initial)
++    scale = [0.]*dim
++    for rows in cases.values():
++        for row in rows:
++            for j in range(dim):
++                v = [x[j] for hit, x in row]
++                scale[j] += (max(v)-min(v))**2/len(rows)
++    scale = [max(1e-8, math.sqrt(v/len(cases))) for v in scale]
++    prior = [w*s for w, s in zip(initial, scale)]
++    norm = max(1., math.sqrt(dot(prior, prior))/3)
++    prior = [w/norm for w in prior]
++    training = []
++    for rows in cases.values():
++        for row in rows:
++            origin = row[0][1]
++            xs = [[max(-12., min(12., (v-o)/s)) for v, o, s in zip(x, origin, scale)]
++                  for hit, x in row]
++            hits = [j for j, (hit, x) in enumerate(row) if hit]
++            training.append((xs, hits, 1./(len(rows)*len(cases))))
++    w = prior[:]
++    accum = [1e-6]*dim
++    for step in range(65):
++        grad = [.055*(p-v) for p, v in zip(prior, w)]
++        for xs, hits, mass in training:
++            z = [dot(w, x) for x in xs]
++            m = max(z)
++            prob = [math.exp(max(-60., a-m)) for a in z]
++            total = sum(prob)
++            good = sum(prob[j] for j in hits)
++            for j, x in enumerate(xs):
++                d = mass*((prob[j]/good if j in hits else 0.)-prob[j]/total)
++                for k, v in enumerate(x):
++                    grad[k] += d*v
++        for j, g in enumerate(grad):
++            accum[j] += g*g
++            w[j] += .32*g/math.sqrt(accum[j])
++    return [round(v/s, 10) for v, s in zip(w, scale)]
++
++
++def calibration_proposal(c, data):
++    parsed = calibration_rows(c, data)
++    if not parsed:
++        return None
++    node, initial, cases = parsed
++    keys = sorted(cases)
++    random.Random(4209).shuffle(keys)
++
++    def accuracy(rows, weights):
++        return mean(max(row, key=lambda p: dot(weights, p[1]))[0] for row in rows)
++
++    delta = []
++    for fold in range(3):
++        test = set(keys[fold::3])
++        train = {i: cases[i] for i in keys if i not in test}
++        fitted = fit_weights(train, initial)
++        for i in test:
++            delta.append(accuracy(cases[i], fitted)-accuracy(cases[i], initial))
++    if mean(delta) <= .005 or sum(v > 1e-8 for v in delta) < 2:
++        return None
++    fitted = fit_weights(cases, initial)
++    src = replace_node(c.files["solve.py"], node, fitted)
++    files = {**c.files, "solve.py": src}
++    if check(files):
++        return None
++    desc = (f"calibrated {c.label}, {len(cases)} puzzles, "
++            f"out-of-fold reference gain {mean(delta):.4f}")
++    return mean(delta), files, desc
++
++
++# Fixed combination logic shared by offline prediction and emitted solver source.
++FUSION = '''
++def _combine(values, mode):
++    if not values:
++        return None
++    first = values[0]
++    def vote(xs):
++        counts = {}
++        for x in xs:
++            k = _json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
++            if k not in counts:
++                counts[k] = [0, x]
++            counts[k][0] += 1
++        return max(counts.values(), key=lambda item: item[0])[1]
++    if mode == "whole":
++        return vote(values)
++    def scalar(xs):
++        if mode == "median" and all(type(x) in (int, float) for x in xs):
++            return sorted(xs)[len(xs)//2]
++        if mode == "mean" and all(type(x) in (int, float) for x in xs):
++            return sum(xs)/len(xs)
++        return vote(xs)
++    if mode in ("mean", "median") and all(type(x) in (int, float) for x in values):
++        return scalar(values)
++    if isinstance(first, dict):
++        if not all(isinstance(x, dict) and x.keys() == first.keys() for x in values):
++            return first
++        return {k: scalar([x[k] for x in values]) for k in first}
++    if isinstance(first, (list, str, tuple)):
++        if not all(type(x) is type(first) and len(x) == len(first) for x in values):
++            return first
++        a = [scalar(list(xs)) for xs in zip(*values)]
++        return "".join(a) if isinstance(first, str) else a
++    return first
++'''
++
++_fusion_namespace = {"_json": json}
++exec(FUSION, _fusion_namespace)
++combine = _fusion_namespace["_combine"]
++
++
++def proxy(law, r, a):
++    if law == "whole":
++        return float(r == a)
++    if law == "parts" and compatible(r, a):
++        x, y = components(r), components(a)
++        if x and y:
++            return mean(u == v for u, v in zip(x, y))
++    if number(a) and number(r):
++        e = abs(a-r)
++        if law == "absolute":
++            return max(0., 1-e)
++        if law == "inverse":
++            return 1/(1+e)
++        if law == "squared":
++            return max(0., 1-e*e)
++    return None
++
++
++def scoring_laws(history, data, ids):
++    tests = collections.defaultdict(list)
++    seen = set()
++    total = 0
++    for c in history:
++        for i in ids:
++            if i not in c.r or i in c.truncated or i in c.absent:
++                continue
++            score, a = c.r[i]
++            r = data.p[i]["answer"]
++            if a is None or len(dump(a)) > 12000:
++                continue
++            key = (i, digest(a))
++            if key in seen:
++                continue
++            seen.add(key)
++            total += 1
++            for law in ("whole", "parts", "absolute", "inverse", "squared"):
++                try:
++                    value = proxy(law, r, a)
++                    if value is not None:
++                        tests[law].append((value, score))
++                except Exception:
++                    pass
++    valid = []
++    for law, pairs in tests.items():
++        if len(pairs) < max(8, .94*total):
++            continue
++        if max(abs(a-b) for a, b in pairs) > 1e-5:
++            continue
++        if len({round(b, 6) for a, b in pairs}) < 2:
++            continue
++        if law != "whole" and not any(.00001 < a < .99999 for a, b in pairs):
++            continue
++        valid.append(law)
++    return valid
++
++
++def fusion_files(group, mode):
++    out = {}
++    modules = []
++    for j, c in enumerate(group):
++        name = "prior_vote_" + str(j)
++        out[name+".py"] = c.files["solve.py"]
++        modules.append(name)
++    src = """# METHOD: Combine tested predictions with deterministic tie handling.
++# LIMIT: Correlated errors and the combined computation budget.
++# NEXT: Improve independent component models.
++import json as _json
++import time as _time
++import copy as _copy
++""" + FUSION
++    src += "\ndef solve(puzzle):\n"
++    src += "    start = _time.process_time()\n    values = []\n"
++    for name in modules:
++        src += ("    if not values or _time.process_time()-start < 1.05:\n"
++                "        try:\n"
++                f"            import {name} as model\n"
++                "            answer = model.solve(_copy.deepcopy(puzzle))\n"
++                "            if answer is not None:\n"
++                "                values.append(answer)\n"
++                "        except Exception:\n"
++                "            pass\n")
++    src += (f"    try:\n        return _combine(values, {mode!r})\n"
++            "    except Exception:\n        return values[0] if values else None\n")
++    out["solve.py"] = src
++    return out if not check(out) else None
++
++
++def fusion_proposal(history, panel, data):
++    if len(panel) < 9 or len(history) < 3:
++        return None
++    best = max(history, key=lambda c: c.rank(panel))
++    if best.perfect():
++        return None
++    eligible = []
++    for c in shortlist(history, panel):
++        if len(c.files) != 1 or c.error or c.missing or c.truncated or c.absent:
++            continue
++        if len(c.files["solve.py"].encode()) > 42000:
++            continue
++        if "solve" in imports(c.files["solve.py"]):
++            continue
++        if c.avg(panel) < best.avg(panel)-.22:
++            continue
++        times = c.times()
++        if len(times) < min(3, len(panel)) or max(times) > .4:
++            continue
++        if any(i not in c.r or c.r[i][1] is None or
++               len(dump(c.r[i][1])) > 12000 for i in panel):
++            continue
++        if any(same(c, b, panel) for b in eligible):
++            continue
++        eligible.append(c)
++        if len(eligible) >= 7:
++            break
++    if len(eligible) < 3:
++        return None
++    laws = scoring_laws(eligible, data, panel)
++    if not laws:
++        return None
++    law = "parts" if "parts" in laws else laws[0]
++    modes = {"parts": ["parts", "whole"], "whole": ["whole"]}.get(
++        law, ["median", "mean"])
++    if law == "parts":
++        if all((v := components(data.p[i]["answer"])) and
++               all(number(x) for x in v) for i in panel):
++            modes.append("median")
++    folds = [panel[j::3] for j in range(3)]
++    top, chosen = None, None
++    for n in (3, 5):
++        for group in itertools.combinations(eligible, n):
++            if len({c.family for c in group}) < 2:
++                continue
++            if sum(max(c.times()) for c in group) > .95:
++                continue
++            if sum(len(c.files["solve.py"].encode()) for c in group) > 92500:
++                continue
++            for mode in modes:
++                scores = {}
++                for i in panel:
++                    try:
++                        a = combine([c.r[i][1] for c in group], mode)
++                        s = proxy(law, data.p[i]["answer"], a)
++                        if s is None:
++                            break
++                        scores[i] = s
++                    except Exception:
++                        break
++                if len(scores) != len(panel):
++                    continue
++                delta = [scores[i]-best.score(i) for i in panel]
++                gains = [mean(scores[i]-best.score(i) for i in f) for f in folds]
++                if mean(delta) < .002 or sum(g > 1e-7 for g in gains) < 2:
++                    continue
++                if min(gains) < -.07:
++                    continue
++                se = statistics.stdev(delta)/math.sqrt(len(panel))
++                merit = (mean(delta)-.4*se+.15*min(gains), mean(delta), -n)
++                if top is None or merit > top:
++                    files = fusion_files(group, mode)
++                    if files:
++                        chosen = (mean(delta), files,
++                                  mode + " of " + ",".join(c.label for c in group))
++                        top = merit
++    return chosen
++
++
++def proposals(history, panel, data):
++    if not history or max(history, key=lambda c: c.rank()).perfect():
++        return []
++    out = []
++    families = set()
++    for c in shortlist(history, panel):
++        if c.family in families or c.error or c.fitted:
++            continue
++        if "WEIGHTS" not in c.files["solve.py"]:
++            continue
++        try:
++            proposal = calibration_proposal(c, data)
++            if proposal:
++                out.append(proposal)
++                families.add(c.family)
++        except Exception:
++            pass
++    try:
++        proposal = fusion_proposal(history, panel, data)
++        if proposal:
++            out.append(proposal)
++    except Exception:
++        pass
++    return sorted(out, key=lambda p: p[0], reverse=True)
++
++
++def run_proposals(history, panel, data, api, reserve, seen, limit=1):
++    if not panel or api.trials_left < len(panel)+reserve:
++        return []
++    added = []
++    for gain, files, desc in proposals(history, panel, data):
++        if len(added) >= limit or api.trials_left < len(panel)+reserve:
++            break
++        key = fingerprint(files)
++        if key in seen:
++            continue
++        seen.add(key)
++        label = "auto" + str(len(history))
++        c = Candidate(files, label, 1000+len(history), desc)
++        c.fitted = True
++        k = min(len(panel), max(5, len(panel)//3))
++        c.run(panel[:k], data, api)
++        if c.error or screen(c, history, panel[:k]):
++            continue
++        c.run(panel, data, api)
++        if len(c.r) == len(panel) and not c.error:
++            history.append(c)
++            added.append(c)
++    return added
++
++
+ def improve(files, world, practice, api):
+     calls = max(0, api.calls_left)
+     trials = max(0, api.trials_left)
+@@ -1412,15 +2047,17 @@
+     audit_done = False
+     failed_last = False
+ 
++    def protected():
++        h = min(hold, len(fresh))
++        return 2*h + min(h, max(0, trials//10))
++
+     def slots(left):
+         w = len(panel)
+-        h = min(hold, len(fresh))
+-        protected = 2*h + min(h, max(0, trials//10))
+-        return max(0, (api.trials_left-left*w-protected)//w) if w else 0
++        return max(0, (api.trials_left-left*w-protected())//w) if w else 0
+ 
+     if panel and useful(files) and slots(calls):
+         start = Candidate(files, "start", -1, "starting solver")
+-        start.run(panel, data, api)
++        start.run(panel, data, api, diagnose=True)
+         seen.add(fingerprint(files))
+         if start.avg() > 0:
+             history.append(start)
+@@ -1435,10 +2072,21 @@
+         audit = bool(best and best.perfect())
+         if audit and audit_done:
+             break
+-        families = {c.family for c in history if c.family >= 0}
++        families = {c.family for c in history if 0 <= c.family < 1000}
+         blind = bool(best and families and not blind_done and not audit and
+                      not failed_last and not best.error and left >= 2 and
+-                     (best.avg() < .9 or len(families) >= 2 and best.avg() < .97))
++                     (best.avg() < .92 or len(families) >= 2 and best.avg() < .98))
++
++        # Before final synthesis, exploit useful measurements and let the
++        # model inspect the measured result of an automatic proposal.
++        if history and left == 1 and not audit and slots(left) >= 2 and fresh:
++            autos = run_proposals(history, panel, data, api,
++                                  protected()+left*len(panel), seen)
++            if autos:
++                note += "\nAutomatic development proposal tested. Its panel score is fitted."
++                best = max(history, key=lambda c: c.rank())
++                audit = best.perfect()
++
+         extra = slots(left)
+         cap = 1 + min(3, (extra+left-1)//left)
+         if left == 1:
+@@ -1484,20 +2132,26 @@
+             if len(panel) >= 12:
+                 k = min(14, max(6, len(panel)//3))
+                 prefix = panel[:k]
+-                c.run(prefix, data, api, diagnose=left > 1)
++                c.run(prefix, data, api, diagnose=True)
+                 failed = c.error and c.avg(prefix) == 0
+                 if failed and history:
+                     screened.append(f"{label} {desc}: zero on {k} cases, error\n" +
+                                     clip(c.error, 1000) + "\n" + c.notes)
+                     if not added and left > 1 and not failed_source:
+                         failed_source = ("Failed source for repair\n" +
+-                                         clip(show(variant), 18000))
++                                         clip(show(variant), 18500))
+                     continue
+                 if added and screen(c, history, prefix):
+                     screened.append(f"{label} {desc}: {c.avg(prefix):.4f} "
+                                     f"on {k} cases, stopped early")
+                     continue
+-            c.run(panel, data, api, diagnose=left > 1)
++            # Shorter batches preserve more detailed calibration logs.
++            if left > 1 and "WEIGHTS" in variant["solve.py"]:
++                remaining_ids = [i for i in panel if i not in c.r]
++                for offset in range(0, len(remaining_ids), 5):
++                    c.run(remaining_ids[offset:offset+5], data, api, diagnose=True)
++            else:
++                c.run(panel, data, api, diagnose=left > 1 or len(panel) < 12)
+             if len(c.r) != len(panel):
+                 break
+             history.append(c)
+@@ -1517,8 +2171,8 @@
+             notes = []
+             if len(added) > 1:
+                 notes.append("Drafts " + ", ".join(c.label for c in added) +
+-                             " differ only in EXPERIMENT. Current files select the "
+-                             "winning index if it belongs to this family.")
++                             " differ only in EXPERIMENT. The current files select "
++                             "the winning index if it belongs to this family.")
+             if best and not audit:
+                 champion = max(added, key=lambda c: c.rank())
+                 w, l, g, d = paired(champion, best)
+@@ -1534,12 +2188,16 @@
+             if screened:
+                 notes.append("Partial experiments excluded from leaderboard\n" +
+                              "\n".join(screened))
++                if failed_source and len(added) == 1 and added[0].error:
++                    notes.append(failed_source)
+             note = "\n".join(notes)
+             failed_last = all(c.error and c.avg() == 0 for c in added)
+         if audit and not fresh:
+             break
+     if not history:
+         return fallback
++    if fresh:
++        run_proposals(history, panel, data, api, 2*min(hold, len(fresh)), seen, limit=2)
+     return select(history, panel, fresh, data, api)
+ 
+ 
+@@ -1569,10 +2227,37 @@
+         for n, scores in sorted(groups.items())[:30]:
+             parts.append(f"n={n}, {len(scores)} batches, mean {mean(scores):.5f}, "
+                          f"range {min(scores):.5f} to {max(scores):.5f}.")
+-        parts.append("Ordered (size, score, error) " + clip(dump(trace), 2000))
++        parts.append("Ordered (size, score, error) " + clip(dump(trace), 2200))
++        if len(trace) >= 6 and trace[0][0] != trace[1][0]:
++            a, b = trace[0][0], trace[1][0]
++            seq = []
++            for j in range(0, len(trace)-1, 2):
++                p, q = trace[j:j+2]
++                if p[0] != a or q[0] != b or a+b == 0:
++                    break
++                seq.append(round((a*p[1]+b*q[1])/(a+b), 5))
++            if len(seq) >= 3:
++                parts.append("If repeated initial batch pairs are consecutive "
++                             "screen and completion runs, their weighted candidate "
++                             "means are " + clip(dump(seq), 1200) +
++                             ". This grouping is inferred and uncertain.")
+     parts.append(f"Individual trials reported {total}. "
+                  "Repeated error endings " + clip(dump(errors.most_common()), 1200))
+     return "\n".join(parts)
++
++
++def successor_issues(current, candidate):
++    warnings = []
++    for name, src in candidate.items():
++        old = unresolved(current.get(name, ""))
++        missing = unresolved(src)-old
++        if missing:
++            warnings.append(f"{name} has newly unbound global names " +
++                            clip(dump(sorted(missing)), 500))
++        for mod in imports(src):
++            if mod.startswith("improve") and mod+".py" not in candidate:
++                warnings.append(f"{name} has missing local dependency {mod}")
++    return "\n".join(warnings)
+ 
+ 
+ def rewrite(files, record, api):
+@@ -1585,28 +2270,33 @@
+     instructions = SELF % budget
+     trace = evidence(record)
+     design = """Design and implement a substantive successor. Privately simulate the
+-current procedure under the actual budgets. Identify bottlenecks in the quality
+-of generated algorithms, the evidence available to reviewers, the reliability of
+-implementation, and final selection. Treat a single record as weak evidence.
+-Distinguish sampling noise and adaptive selection bias from systematic mistakes.
+-
+-Seek a new world-independent capability with a credible path to higher expected
+-reward. Consider how the improver's own computation can discover useful structure,
+-test explanations, expose counterexamples, support safe algorithm reuse, or turn
+-practice labels into generalizable information for the solver. Preserve mechanisms
+-that work. Avoid arbitrary complexity, threshold-only changes and overfitting.
+-Implement the best improvements completely. Prefer precise edits for localized
+-changes so unrelated working logic is retained. Check every interface and budget
+-invariant with small and large populations, empty and failed replies, duplicate
+-programs, execution errors and near-perfect performance. Keep the successor
+-compact enough to reproduce and capable of improving itself."""
+-    review = """Independently review the proposed successor before adoption. Trace
+-actual control flow on plausible budgets and population sizes. Check source
+-merging, missing names, generated-code isolation, sampling, scoring, fairness,
+-validation leakage, call and trial allocation, and the recursive rewrite contract.
+-Preserve the strongest substantive changes. Fix concrete defects using precise
+-edits. Improve the largest remaining opportunity when justified. If no change is
+-warranted return the unchanged improve.py in full."""
++current procedure under the actual budgets. Identify bottlenecks in solver quality,
++the evidence supplied to reviewers, implementation reliability and selection.
++Treat a single job as weak evidence about the distribution of future tasks.
++Distinguish adaptive selection bias, batch composition and sampling noise from
++systematic mistakes.
++
++Consider the entire procedure. Which missing capability would help the model
++derive a stronger algorithm, test an explanation, infer shared structure from
++labels or spend its scarce calls more effectively? Consider using the improver's
++own computation to investigate predictions and expose counterexamples. Preserve
++honest unseen evaluation. Check whether existing mechanisms consume resources
++without changing decisions. Simplify or replace such machinery when justified.
++
++Choose a high-leverage general improvement and implement it completely. Preserve
++working mechanisms. Avoid world-specific assumptions, threshold-only tuning and
++complexity without a credible path to higher reward. Prefer precise edits for
++localized changes. Verify interfaces and budget invariants with small and large
++populations, invalid replies, duplicate programs, execution errors and near-perfect
++performance. Keep the successor compact enough to reproduce and capable of
++improving itself."""
++    review = """Independently review the proposed successor before adoption.
++Trace actual control flow on plausible population sizes and budgets. Check source
++merging, missing names, generated-code isolation, sampling, reward calculations,
++validation leakage, call and trial allocation, prompt quality and recursive
++rewrite behavior. Preserve strong substantive changes. Fix concrete defects
++using precise edits. Improve the largest remaining opportunity if justified.
++If no change is warranted return the unchanged improve.py in full."""
+     current = dict(files)
+     accepted = False
+     note = ""
+@@ -1622,19 +2312,10 @@
+         reply = ask(api, "\n\n".join(parts))
+         candidate, err = merge(current, reply, own=True)
+         if not err:
+-            warnings = []
+-            for name, src in candidate.items():
+-                old = unresolved(current.get(name, ""))
+-                missing = unresolved(src)-old
+-                if missing:
+-                    warnings.append(f"{name} has newly unbound global names " +
+-                                    clip(dump(sorted(missing)), 500))
+-                for mod in imports(src):
+-                    if (mod.startswith("improve") and mod+".py" not in candidate
+-                            and mod+".py" in current):
+-                        warnings.append(f"{name} lost dependency {mod}")
+-            if warnings:
+-                err = "\n".join(warnings)
++            try:
++                err = successor_issues(current, candidate)
++            except Exception as exc:
++                err = clip(exc, 1000)
+         if err:
+             note = issue(err, reply)
+             continue
+@@ -1642,4 +2323,3 @@
+         accepted = True
+         note = ""
+     return current
+-

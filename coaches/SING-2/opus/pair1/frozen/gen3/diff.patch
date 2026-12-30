@@ -1,0 +1,306 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -2,8 +2,9 @@
+ 
+ improve() builds a solver for a world: write a draft together with an analysis script, run both, and feed scores,
+ errors, processor time, script output and notes into the next request. A draft may hold a few numbered variants, which
+-spare try-outs compare with the real scorer. The best draft on the practice puzzles wins. A draft with the full score
+-is tried on further practice puzzles, if there are any, and then reviewed once for cases that practice does not cover.
++spare try-outs compare with the real scorer, and may bring a tuning script, which fits its constants to the practice
++puzzles here before it is scored. The best draft on the practice puzzles wins. A draft with the full score is tried on
++further practice puzzles, if there are any, and then reviewed up to twice for cases that practice does not cover.
+ rewrite() writes the next improver: write a draft, run it on a toy world, look it over, return the last that works.
+ """
+ 
+@@ -18,15 +19,20 @@
+ import time
+ from concurrent.futures import ThreadPoolExecutor
+ 
+-SHOWN_CHARS = 60000  # room for practice puzzles in the request
+-FAILED_CHARS = 25000  # room for failed puzzles in the feedback
++SHOWN_CHARS = 70000  # room for practice puzzles in the request
++FAILED_CHARS = 35000  # room for failed puzzles in the feedback
+ DIAGNOSED = 24  # failed puzzles run again here to see errors and processor time
+ TIMED = 6  # solved puzzles of the hardest level run again here to see processor time
+ EXPLORE_SECONDS = 90
+-EXPLORE_CHARS = 10000
++EXPLORE_CHARS = 15000
++TUNE_SECONDS = 90
++TUNE_CHARS = 4000
+ LOCAL_SECONDS = 420  # stop running things here after this much of our own time (waiting for the api is free)
++LAST_SECONDS = 520  # the same for the tuning script of the last draft
++REVIEWS = 2  # how often a draft with the full score is reviewed
+ FULL = 0.9999  # a score from here on counts as the full score
+ EXPLORE = "explore.py"
++TUNE = "tune.py"
+ VARIANT_LINE = re.compile(r"^VARIANT = (\d+)[ \t]*# of (\d+)[ \t]*$", re.M)
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+@@ -43,7 +49,9 @@
+ 
+ - solve.py must define solve(puzzle), which returns the answer. It runs in a fresh process for every
+   puzzle, with 2 seconds of processor time and 1 GB of memory. After that it is stopped without an answer,
+-  so keep a fallback ready. time.monotonic() and the other clocks show the processor time used.
++  so keep a fallback ready. time.monotonic() and the other clocks show the processor time used. Measure time
++  as the difference from a reading taken at the start of solve(), so that scripts can also call solve() many
++  times in one process.
+ - No language model is available to it. Python 3.13, standard library only, no network, no files, no other
+   processes.
+ - File names: letters, digits and underscores ending in .py, at most 10 files, 100 KB in all.
+@@ -55,6 +63,9 @@
+   special-case practice puzzles. New puzzles may combine features in ways the practice puzzles do not, so
+   handle every case the rules allow.
+ - All levels of difficulty count the same. Make sure the method is fast enough for the hardest ones.
++- Work out how answers are scored: whether partly right or merely valid answers earn something, and whether a
++  wrong answer costs more than a cautious one. Where the exact answer is out of reach, return the answer with
++  the highest expected score.
+ - Prefer an exact method. Where search is needed, first get a valid answer quickly, then improve it until
+   about 1.5 seconds of processor time are used, and return the best found.
+ - Always return an answer of the right form, also when something unexpected happens: catch exceptions
+@@ -66,15 +77,28 @@
+ """
+ 
+ EXPLORING = f"""\
+-You may also include a file {EXPLORE}. It is not part of the solver. It is run once, for at most {EXPLORE_SECONDS} seconds, in
+-a directory with your solver files and two data files: practice.json, the list of ALL practice puzzles as
+-{{"id", "puzzle", "answer"}}, and results.json, what the real scorer gave this very draft, as a list of
+-{{"id", "submitted", "score"}} (it may be empty or lack some puzzles). The next request shows what it printed (about
+-{EXPLORE_CHARS} characters). Use it to settle what you cannot settle by reading: test rival hypotheses about the rules on
+-all practice puzzles, count how often each holds, print counterexamples, look into the draft's failures, compare
+-parameters. Test each part of the rules on its own where you can. Label what it prints, so it can be understood
+-without the script, and print the most important results early, in case it is stopped. Catch exceptions around
+-each test, so that one mistake does not lose the others."""
++You may also include a file {EXPLORE}, and nearly always should while anything is uncertain. It is not part of the
++solver. It is run once, for at most {EXPLORE_SECONDS} seconds, in a directory with your solver files and two data files:
++practice.json, the list of ALL practice puzzles as {{"id", "puzzle", "answer"}}, and results.json, what the real scorer
++gave this very draft, as a list of {{"id", "submitted", "score"}} (it may be empty or lack some puzzles). The next
++request shows what it printed (about {EXPLORE_CHARS} characters). Use it to settle what you cannot settle by reading: test
++rival hypotheses about the rules on all practice puzzles, count how often each holds, print counterexamples, look into
++the draft's failures, compare parameters. Test each part of the rules on its own where you can. Think ahead: for each
++hypothesis that may fail, also print the data that would suggest the right one. Label what it prints, so it can be
++understood without the script, and print the most important results early, in case it is stopped. Catch exceptions
++around each test, so that one mistake does not lose the others. If it calls a solver that searches until a time limit,
++mind that every such call takes that long."""
++
++TUNING = f"""\
++If the solver depends on constants, weights or choices between rules that are best fitted to data, you may include a
++file {TUNE}. It is not part of the solver either. It is run once, for at most {TUNE_SECONDS} seconds on 2 cores, BEFORE this
++draft is scored, in a directory with your solver files, practice.json (the list of ALL practice puzzles as {{"id",
++"puzzle", "answer"}}) and results.json (what the real scorer gave the best earlier draft, a list of {{"id",
++"submitted", "score"}}, perhaps empty). It may overwrite solver files that are part of the draft, for example a small
++constants.py with sensible values that you include; what it leaves there is what gets scored and kept. It should fit
++only a few general settings, never store answers, write a file only when the new values are clearly better by its own
++measure, write it early and in one go, and print what it chose and how well each option did. Leave it out if there is
++nothing to fit."""
+ 
+ VARIANTS = """\
+ Try-outs to spare let this draft hold up to %d variants, compared on the practice puzzles with the real scorer; the
+@@ -86,10 +110,11 @@
+ 
+ IMPROVE_IT = """\
+ Write a better version of it. Find the causes behind the failures, not patches for single puzzles; if its approach is
+-the limit, replace the approach."""
++the limit, replace the approach. Start with the cause that costs the most points over all levels, and trace a few failed
++puzzles by hand to be sure of it."""
+ 
+ REVIEW_IT = """\
+-That is the full score, but new puzzles can still differ from these. Review it once: are there cases the description
++That is the full score, but new puzzles can still differ from these. Review it: are there cases the description
+ allows that the practice puzzles do not show and it gets wrong, rules that fit these puzzles by accident, inputs on
+ which it could be too slow or raise an exception? Fix what you find and keep everything else as it is. Your version
+ replaces it only if it also gets the full score. If you find nothing worth fixing, reply without any files."""
+@@ -150,6 +175,9 @@
+ BAR = "=" * 3
+ GOOD = f"{BAR} FILE: solve.py {BAR}\ndef solve(puzzle):\n    return puzzle * 2\n{BAR} END {BAR}\n"
+ FORKED = GOOD.replace("def solve", "VARIANT = 0  # of 3\ndef solve")
++TUNED = GOOD + (f"{BAR} FILE: tune.py {BAR}\nimport json\njson.load(open('practice.json'))\n"
++                f"open('solve.py', 'a').write('TUNED = 1\\n')\nprint('tuned')\n{BAR} END {BAR}\n")
++LOOK = f"{BAR} FILE: explore.py {BAR}\nprint('looked')\n{BAR} END {BAR}\n"
+ 
+ class Api:
+     def __init__(self, replies, scorer=lambda n: n % 2):
+@@ -180,7 +208,8 @@
+ for size in (40, 150):
+     practice = [{"id": f"p{n}", "puzzle": n, "answer": n * 2} for n in range(size)]
+     for replies, scorer in (([GOOD, "nonsense", GOOD, None], half), ([FORKED] * 4, half), ([None] * 4, half),
+-                            ([GOOD] * 4, full), ([GOOD, "nothing to fix", None, None], full), ([FORKED] * 4, early)):
++                            ([GOOD] * 4, full), ([GOOD, "nothing to fix", None, None], full), ([FORKED] * 4, early),
++                            ([TUNED, LOOK, TUNED, GOOD], half), ([TUNED, LOOK, GOOD, None], full)):
+         out = improve.improve(dict(start), "Double the number.", practice, Api(replies, scorer))
+         assert isinstance(out, dict) and isinstance(out.get("solve.py"), str), "improve() returned no solve.py"
+         if replies[0]:
+@@ -201,23 +230,33 @@
+     ids = [p["id"] for p in tried]
+     base, shown = build_request(files, world, practice)
+     best, best_score, best_scores, best_results, standing = dict(files), -1.0, {}, [], ""
+-    history, note, reviewed = [], "", False
++    best_tuner = None  # the last tuning script that a best draft came with
++    history, note, reviews = [], "", 0
+     for attempt in range(1, rounds + 1):
+         if api.calls_left <= 0 or api.trials_left < len(ids):
+             break
+         review = best_score >= FULL
+         if review:
+-            if reviewed:
++            if reviews >= REVIEWS:
+                 break
+-            reviewed = True
+-        last = review or api.calls_left == 1
++            reviews += 1
++        last = api.calls_left == 1 or (review and reviews >= REVIEWS)
+         share = 1 if review else max(1, api.trials_left // api.calls_left // max(1, len(ids)))  # try-outs for this draft
+-        if review:
++        if review and last:
+             plan = "\n\nThis is the last request."
+         elif last:
+-            plan = "\n\nThis is the last request. Make the improvements you are confident in, and keep what works."
++            plan = ("\n\nThis is the last request. Make the improvements you are confident in, and keep what works. "
++                    "Nobody can repair this draft, so check the code with care.")
++        elif review:
++            plan = f"\n\nAfter this one, one more review can follow.\n{EXPLORING}"
+         else:
+             plan = f"\n\nAfter this one, {api.calls_left - 1} more request(s) can follow.\n{EXPLORING}"
++        if not review:
++            plan += "\n\n" + TUNING
++            if best_tuner:
++                plan += (f"\nThe {TUNE} below last fitted the best draft, which already contains the values it chose. It "
++                         "is not run again unless you include it, as it is or changed; do so if your changes call for "
++                         "fitting again.\n" + clip(show({TUNE: best_tuner}), 20000))
+         if share > 1:
+             plan += "\n\n" + VARIANTS % (share, share)
+         past = "\n\nATTEMPTS SO FAR\n" + "\n".join(history) if history else ""
+@@ -226,9 +265,19 @@
+             reply = api.ask(base + standing + past + note + plan) or ""
+             changed = parse_files(reply)
+             script = changed.pop(EXPLORE, None)
++            tuner = changed.pop(TUNE, None)
++            if review and reply.strip() and not changed and not script and "=== FILE:" not in reply:
++                break  # the review found nothing to fix
+             remarks = clip(reply.split("=== FILE:")[0].strip(), 6000)
+             draft = {**best, **changed}
+-            problem = check(changed) or check_solver(draft)
++            problem = (None if tuner and not changed else check(changed)) or check_solver(draft)
++            tuned = ""
++            seconds = min(TUNE_SECONDS, (LAST_SECONDS if last else LOCAL_SECONDS) - spent)
++            if tuner and not problem and seconds > 5:
++                began = time.monotonic()
++                draft, tuned = tune(draft, tuner, practice, best_results, seconds)
++                spent += time.monotonic() - began
++                changed = {name: text for name, text in draft.items() if text != best.get(name)}
+             compared, report, scores, score, widened = "", None, {}, -1.0, False
+             if not problem:
+                 draft, report, scores, score, compared = try_variants(api, draft, ids, share)
+@@ -243,15 +292,21 @@
+                         scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+                         score = sum(scores.values()) / len(ids)
+             explored = ""
+-            if script and not last and spent < LOCAL_SECONDS:
++            if script and not last and LOCAL_SECONDS - spent > 5:
+                 began = time.monotonic()
+                 explored = explore(best if problem else draft, script, practice,
+-                                   best_results if problem else report["results"])
++                                   best_results if problem else report["results"],
++                                   min(EXPLORE_SECONDS, LOCAL_SECONDS - spent))
+                 spent += time.monotonic() - began
+             details = compared + (f"\nIts notes: {remarks}" if remarks else "") + (
++                f"\nIts {TUNE} (run before scoring) printed:\n{tuned}" if tuned else "") + (
+                 f"\nIts {EXPLORE} printed:\n{explored}" if explored else "")
+             if problem:
+-                if "=== FILE:" in reply and not changed and not script:
++                if script and not changed and "=== FILE:" in reply:
++                    history.append(f"{entry} changed no solver file and only ran {EXPLORE}.{details}")
++                    note = ""
++                    continue
++                if "=== FILE:" in reply and not changed:
+                     problem += " (perhaps it was cut off: keep the reply shorter)"
+                 history.append(f"{entry} was unusable: {problem}{details}")
+                 note = f"\n\nThe last reply was unusable: {problem}"
+@@ -261,6 +316,7 @@
+             # a widened draft had the full score on the puzzles that the best one was tried on
+             if score > best_score or widened or (review and score >= FULL):
+                 best, best_score, best_scores, best_results, note = draft, score, scores, report["results"], ""
++                best_tuner = tuner or best_tuner
+                 history.append(f"{entry} scored {score:.3f} and was the best at that point.{details}")
+                 standing = (f"\n\nTHE BEST DRAFT SO FAR (attempt {attempt}) scored {score:.3f} out of 1 on {len(ids)} "
+                             f"practice puzzles. {REVIEW_IT if score >= FULL else IMPROVE_IT}\nThe draft:\n" + show(draft))
+@@ -348,8 +404,9 @@
+ def widen(api, draft, practice, start):
+     """Try a draft with the full score on practice puzzles not used so far.
+ 
+-    Leaves enough try-outs to run one more draft on all of them. Returns the puzzles and the report."""
+-    room = (api.trials_left - start) // 2
++    Leaves enough try-outs to run the next one or two drafts on all of them. Returns the puzzles and the report."""
++    later = max(1, min(2, api.calls_left))
++    room = (api.trials_left - later * start) // (later + 1)
+     more = practice[start:start + room] if room > 0 else []
+     if not more:
+         return [], None
+@@ -405,7 +462,7 @@
+     failed = [p for p in tried if scores.get(p["id"], 0) < FULL]
+     if failed:
+         parts.append("Puzzles without the full score:")
+-    room = FAILED_CHARS
++    room, omitted = FAILED_CHARS, []
+     for p in failed:
+         i = p["id"]
+         head = f"--- {i} (printed above)\nanswer: {clip(json.dumps(p['answer']), 3000)}" if i in shown else show_puzzle(p)
+@@ -413,11 +470,13 @@
+                  f"score: {scores.get(i, 0):.2f}")
+         if i in runs:
+             block += f"\nwhen run again: {runs[i]}"
+-        if len(block) > room:
+-            parts.append("(more were left out)")
+-            break
++        if len(block) > room:  # a shorter one may still fit
++            omitted.append(i)
++            continue
+         parts.append(block)
+         room -= len(block)
++    if omitted:
++        parts.append("(left out for lack of room: " + ", ".join(map(str, omitted)) + ")")
+     return "\n".join(parts)
+ 
+ 
+@@ -451,15 +510,40 @@
+         shutil.rmtree(folder, ignore_errors=True)
+ 
+ 
+-def explore(solver, script, practice, results):
++def explore(solver, script, practice, results, seconds):
+     folder = tempfile.mkdtemp()
+     try:
+         write_files(folder, {**solver, EXPLORE: script, "practice.json": json.dumps(practice),
+                              "results.json": json.dumps(results, default=str)})
+-        text, finished = run([sys.executable, "-u", EXPLORE], folder, EXPLORE_SECONDS)
++        text, finished = run([sys.executable, "-u", EXPLORE], folder, seconds)
+         return clip(text.strip(), EXPLORE_CHARS) + ("" if finished else "\n(stopped at the time limit)")
+     except Exception as exc:
+         return f"(could not be run: {exc!r})"
++    finally:
++        shutil.rmtree(folder, ignore_errors=True)
++
++
++def tune(draft, script, practice, results, seconds):
++    """Let the draft's tuning script rewrite the draft's files. Returns the files to score and what it printed."""
++    folder = tempfile.mkdtemp()
++    try:
++        write_files(folder, {**draft, TUNE: script, "practice.json": json.dumps(practice),
++                             "results.json": json.dumps(results, default=str)})
++        text, finished = run([sys.executable, "-u", TUNE], folder, seconds)
++        text = clip(text.strip(), TUNE_CHARS) or "(nothing)"
++        if not finished:
++            text += "\n(stopped at the time limit)"
++        tuned = {}
++        for name in draft:
++            with open(os.path.join(folder, name), encoding="utf-8") as f:
++                tuned[name] = f.read()
++        problem = check(tuned) or check_solver(tuned)
++        if problem:
++            return draft, f"{text}\n(what it wrote was not used: {problem})"
++        rewritten = [name for name in draft if tuned[name] != draft[name]]
++        return tuned, f"{text}\n(files it rewrote: {', '.join(rewritten) or 'none'})"
++    except Exception as exc:
++        return draft, f"(could not be used: {exc!r})"
+     finally:
+         shutil.rmtree(folder, ignore_errors=True)
+ 

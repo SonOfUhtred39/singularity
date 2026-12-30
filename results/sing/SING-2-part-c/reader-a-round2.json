@@ -1,0 +1,266 @@
+{
+ "disagreements": [
+  {
+   "line": "line1",
+   "name": "EXPLORE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how many characters of explore.py output are shown to the model and does not affect what is run."
+  },
+  {
+   "line": "line2",
+   "name": "PROBE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how much probe output is shown to the model and does not affect what is run."
+  },
+  {
+   "line": "line3",
+   "name": "to_json",
+   "final_kind": "prompt",
+   "reason": "It mainly renders values as text for requests, and its fallback to repr is a detail of that formatting."
+  },
+  {
+   "line": "line3",
+   "name": "PROBE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how much of the probe source and output is put into the request."
+  },
+  {
+   "line": "line4",
+   "name": "companion",
+   "final_kind": "prompt",
+   "reason": "It only picks which other draft is shown to the model and never affects which draft is tried or kept."
+  },
+  {
+   "line": "line4",
+   "name": "END",
+   "final_kind": "search",
+   "reason": "Its value is unchanged and the respelling only keeps literal markers out of the coach source so that replies can be parsed safely."
+  },
+  {
+   "line": "line4",
+   "name": "show",
+   "final_kind": "search",
+   "reason": "It produces exactly the same text as before and the respelling only keeps a literal file header out of the coach source for safe parsing."
+  },
+  {
+   "line": "line5",
+   "name": "PROBE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how much probe output is shown to the model and does not affect what is run."
+  },
+  {
+   "line": "line5",
+   "name": "TUNE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how much tune.py output is shown to the model and leaves the tuned variant untouched."
+  },
+  {
+   "line": "line6",
+   "name": "no_progress",
+   "final_kind": "prompt",
+   "reason": "Its only use is deciding whether to add the STUCK instructions to the request."
+  },
+  {
+   "line": "line6",
+   "name": "experiment",
+   "final_kind": "tools",
+   "reason": "Its main job is running the local explore.py script, while the decision to spend trials on a tuned file sits in try_rival."
+  },
+  {
+   "line": "line7",
+   "name": "PROBE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how much probe output is put into the request."
+  },
+  {
+   "line": "line8",
+   "name": "exact_tells",
+   "final_kind": "tools",
+   "reason": "It analyses past results to infer whether exact matching predicts the score, which only decides whether the local screening tool applies."
+  },
+  {
+   "line": "line9",
+   "name": "PROBE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how much probe output is shown to the model and does not affect what is run."
+  },
+  {
+   "line": "line10",
+   "name": "PROBE_CHARS",
+   "final_kind": "prompt",
+   "reason": "It only limits how much probe output is shown to the model and does not affect what is run."
+  }
+ ],
+ "can_be_taken_out": {
+  "line1": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, alternatives, explore.py, tuning and local diagnosis stay, with bare instructions for alt files, explore.py, the tuned directory and the no-files stop signal, and bare tool output.",
+    "side_effects_on_kept_kinds": "Explore output moves out of the attempt history into a plain section, and alternatives, tuning and reviews run without their strategy advice."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "Tuned versions have no way to be tried, and the alternative, review, stress-test and tie messages go with their features."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "No tuned versions are tried, the trial reserved for them is idle, and a perfect draft gets only one review."
+   }
+  },
+  "line2": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, settings variants, probes and local runs stay, with bare instructions for settings files and probe.py and bare tool output.",
+    "side_effects_on_kept_kinds": "The two opening drafts get identical requests, and variants, probes and reviews run without their strategy advice."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "The opening-draft angle, variant instructions and review advice go, and local runs no longer break ties."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "Ties fall through to the later round, probe-only handling is unused, and the advice to print caught errors loses its main reader."
+   }
+  },
+  "line3": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, variants, probes, timing and scoring analysis stay, with bare instructions for variant files, probe.py and the no-files stop signal, and bare tool output.",
+    "side_effects_on_kept_kinds": "Variants, probes and reviews run without their strategy advice, and the stall message is gone."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "Variant instructions, the variant report and review advice go, and probes see fewer attempts because no variants are scored."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "The scoring-evidence section disappears and nothing in the search changes."
+   }
+  },
+  "line4": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, variants, probes and local reruns stay, with bare instructions for variant files and probe.py and bare tool output.",
+    "side_effects_on_kept_kinds": "The two opening drafts get identical requests, the shortened retry after an empty reply is gone, and reviews run without review advice."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "The opening angles, variant instructions and review advice go, and the holdout applies to a single first draft."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "A perfect draft gets only one review and the partial-credit and multiple-answer hints disappear."
+   }
+  },
+  "line5": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, variant.py, rescoring, probes, tune.py and local diagnosis stay, with bare instructions for those files and bare tool output.",
+    "side_effects_on_kept_kinds": "The two opening drafts get identical requests, and variants, probes, tuning and reviews run without their strategy advice."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "tune.py loses the variant slot it writes into, and the opening angle, variant instructions and review advice go."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "The variant slot is filled only by model-written variants and the rest of the search is unchanged."
+   }
+  },
+  "line6": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, rival options, explore.py, tuning and local timing stay, with bare instructions for options files, explore.py and tuning, and bare tool output.",
+    "side_effects_on_kept_kinds": "Rival settings, tuning and reviews run without their strategy advice, and the stall message is gone."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "Tuned options lose the rival try-out that adopts them, and the variant instructions and review advice go."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "No tuned options reach the rival try-out and the advice to print caught errors loses its main reader."
+   }
+  },
+  "line7": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, variants, probes and local timing stay, with bare instructions for variant files, probe.py and the no-files stop signal, and bare tool output.",
+    "side_effects_on_kept_kinds": "Variants and reviews run without their strategy advice, and earlier probe output is no longer recalled in a history."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "Variant instructions and the variant comparison go, and the review advice goes if it is counted as part of the review mode."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "The history of earlier rounds loses its probe output and nothing in the search changes."
+   }
+  },
+  "line8": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, variants, local screening, probes, tuning and timing stay, with bare instructions for the VARIANT lines, probe.py and tuned.py, and bare tool output.",
+    "side_effects_on_kept_kinds": "The two opening drafts get identical requests, and variants, screening, tuning and reviews run without their strategy advice."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "Local screening and tuning both depend on the variant search and are lost, along with the opening slants and review advice."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "Only as many variants as trials allow are requested and they are tried in declared order, and no tuned drafts are tried."
+   }
+  },
+  "line9": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, variants, probes, probe-written files and local timing stay, with bare instructions for variant files, probe.py and file writing, and bare tool output.",
+    "side_effects_on_kept_kinds": "Variants, probe tuning and reviews run without their strategy advice, and the stop on an unchanged review is rarely triggered."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback.",
+    "side_effects_on_kept_kinds": "Solver files written by probes have no way to be scored, and the variant instructions and review advice go."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "Variants are built on the main draft and get all spare trials, and a review that would have sent only a probe now ends the search."
+   }
+  },
+  "line10": {
+   "prompt": {
+    "yes": true,
+    "what_stays": "The search loop, switches, probes, local runs and scoring tally stay, with bare instructions for switches.json and probe.py and bare tool output.",
+    "side_effects_on_kept_kinds": "The two opening drafts get identical requests, and switches and probes run without their strategy advice."
+   },
+   "search": {
+    "yes": true,
+    "what_stays": "The original sequential loop returns with the kept advice, puzzle and failure display, notes, probes and local diagnosis, plus a plain record of earlier attempts for the kept feedback, and the review advice stays because it needs no search feature.",
+    "side_effects_on_kept_kinds": "The second opening angle and the switch instructions go, and probes and the scoring tally see fewer scored answers."
+   },
+   "tools": {
+    "yes": true,
+    "what_stays": "The kept search loop and prompts remain, and the process runner stays only for the smoke test in rewrite.",
+    "side_effects_on_kept_kinds": "The scoring tally disappears and the advice to print diagnostics loses its reader, while the search is unchanged."
+   }
+  }
+ }
+}

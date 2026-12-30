@@ -1,0 +1,196 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -6,6 +6,7 @@
+ that even the last reply can still learn from the data. The alternatives are tried out next to solve.py, and the best
+ of them is kept. So each fresh session starts from what the earlier ones learned, and from measurements it could not
+ make itself. The try-outs are shared out evenly over the rounds, so that the last round can still compare versions.
++A draft that solves all practice puzzles is not the end: the rounds left are used to harden it for new puzzles.
+ rewrite() writes the next improver, and runs every draft against a stand-in api before trusting it.
+ """
+ 
+@@ -29,6 +30,7 @@
+ PROBE_CHARS = 16000
+ LOCAL_SECONDS = 40  # for timing one draft here
+ WORK_SECONDS = 540  # for all timing and probing of one job; the improver itself gets 600
++PERFECT = 0.9999  # a practice score above this leaves nothing to gain in practice
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -54,6 +56,10 @@
+   examples, the hard ones included, before you build on it. The description may leave things out; the examples
+   do not lie.
+ - Only new puzzles count. Never store practice answers or special-case practice puzzles; find the general rule.
++- Scores on new puzzles tend to be lower than on practice puzzles, because drafts get fitted to the practice
++  puzzles. New puzzles will hold values, sizes and combinations of rules that no example shows. Handle every
++  case the description allows, choose the simplest rule that explains all the evidence, and distrust a rule
++  or an exception that rests on one or two puzzles.
+ - Prefer an exact method. Where search is needed, make it an anytime search that keeps its best answer so far
+   and returns by about 1.5 seconds. Wrap risky parts so that some valid answer always comes back.
+ - When a draft fails, first find out which kind of failure it is: a wrong rule, a bug, a search too weak or too
+@@ -69,7 +75,9 @@
+ (up to {PROBE_CHARS} characters) is shown to the next session. In its working directory are your solver's files, to
+ import, practice.json (all practice puzzles, a list of {{"id", "puzzle", "answer"}}) and results.json
+ ({{id: {{"submitted", "score"}}}} for your draft). Use it for what you cannot do by hand: test competing hypotheses on
+-all the data, compare variants or settings, find where an intermediate step goes wrong. Print compact conclusions
++all the data, compare variants or settings, find where an intermediate step goes wrong. It can also make up new
++puzzles like the practice ones, larger and odder ones included, to find crashes, slow cases, answers that break the
++rules, or differences from a slow but certain method. Print compact conclusions
+ with a few telling cases, the most important first, and guard each part so that one error does not lose the rest.
+ The probe calls the solver many times in one process, so the solver must start its clock inside solve(), not at
+ import. Give the probe's own loops a time limit too, and pass the solver a short one if it would search for long.
+@@ -79,7 +87,8 @@
+ So where a rule, a table or a setting is uncertain, put it in a small module of its own, such as rules.py, let the
+ probe measure the candidates on all practice puzzles, and have it write {TUNED}/rules.py with the winner. Write it as
+ soon as something better is found, since the probe may be stopped. Fit only general rules and a few settings,
+-never answers to single puzzles.
++never answers to single puzzles. Where many settings are fitted, let the probe fit them on one half of the puzzles
++and check them on the other, and prefer the simpler choice when the gain is only a puzzle or two.
+ 
+ {FORM}
+ """
+@@ -109,8 +118,11 @@
+   not counting the time spent waiting for replies and try-outs.
+ - File names: starting with "improve" and ending in .py, at most 10 files, 100 KB in all.
+ 
+-Calls are the scarce resource, so ask what each one learns and passes on. A crash loses everything: keep what
+-works, prefer a few sound changes to many clever ones, and trace the new code by hand before you answer.
++Calls are the scarce resource, so ask what each one learns and passes on. The record of the last job lists the
++practice scores of the drafts in order, and the score on new puzzles: see where the gains came from, and whether
++the solver was fitted too closely to the practice puzzles. One job is thin evidence, so do not overreact to it.
++A crash loses everything: keep what works, prefer a few sound changes to many clever ones, and trace the new code
++by hand before you answer.
+ 
+ {FORM}
+ """
+@@ -150,10 +162,14 @@
+             break
+         # how many versions this round may try out: an even share, rounded up
+         share = max(1, (api.trials_left // len(ids) + calls - 1) // calls)
+-        reply = ask(api, request + standing + history(journal[:-1]) + note + probed + closing(calls, share))
++        perfect = state["score"] > PERFECT
++        reply = ask(api, request + standing + history(journal[:-1]) + note + probed
++                    + closing(calls, share, perfect))
+         last = api.calls_left <= 0
+         probed = ""
+         changed = parse_files(reply)
++        if perfect and reply and not changed:
++            break  # the review found nothing to harden
+         probe = changed.pop(PROBE, None)
+         others = {name: changed.pop(name) for name in ALTERNATIVES if name in changed}
+         others = {name: text for name, text in others.items() if check({name: text}) is None}
+@@ -218,7 +234,7 @@
+             had_one = bool(best_scores)
+             state["best"], state["score"], state["variant"] = draft, score, {**chosen, "name": "solve.py"}
+             best_scores = scores
+-            if last or score > 0.9999:
++            if last:
+                 break
+             standing = describe(draft, report, tried, scores, shown, notes) + compared
+             if had_one:
+@@ -300,24 +316,34 @@
+         state["worked"] += time.monotonic() - start
+ 
+ 
+-def closing(calls, share):
++def closing(calls, share, perfect=False):
+     """The end of a request. share is the number of versions that may be tried out in this round."""
+     if calls == 1:
+         text = ("\n\nThis is the last round. Send the solver you trust most to do well on new puzzles; it replaces the "
+                 "best draft only if it scores at least as well on the practice puzzles. Keep what works and make sure "
+                 f"nothing can crash. Nobody will read what a {PROBE} prints now, so ")
+-        if share > 1:
++        if share > 1 and not perfect:  # a perfect draft cannot be tuned any further
+             text += (f"send one only to tune: to choose between rules or settings on the practice data and write the "
+                      f"winner into {TUNED}/.")
+         else:
+             text += "send none."
++    elif perfect:
++        text = (f"\n\nAfter this reply, {calls - 1} more round(s) follow. A {PROBE} is now most useful for making up "
++                "new puzzles that differ from the practice ones, and reporting where the solver crashes, is slow or "
++                "breaks a rule. You may send one alone; it then runs on the best draft.")
+     else:
+         text = (f"\n\nAfter this reply, {calls - 1} more round(s) follow. Send the best solver you can now, and a "
+                 f"{PROBE} that will tell the next session what it most needs to know, and that tunes what can be "
+                 "tuned. If small repairs have stopped paying, question the assumed rules or the method itself.")
++    if perfect:
++        text += ("\n\nThe best draft already solves every practice puzzle tried, so what is left is what those puzzles "
++                 "do not show. Read it as a critic. Which cases allowed by the description does it treat by guess, "
++                 "or not at all? Which rules or constants fit the examples by luck? Where could a larger puzzle make "
++                 "it slow or crash? Change only what you have a sound reason to change. If you find nothing, reply "
++                 "without any file, and the draft stands.")
+     alone = min(len(ALTERNATIVES), share - 1)
+     beside = min(len(ALTERNATIVES), share - 2)  # with a probe, one try-out is kept for the tuned version
+-    if alone > 0:
++    if alone > 0 and not perfect:  # practice cannot tell alternatives apart once a draft is perfect
+         if beside == alone:
+             offer = f"also send {' and '.join(ALTERNATIVES[:alone])}"
+         elif beside > 0:
+@@ -329,7 +355,8 @@
+         text += (f"\n\nAlternatives: where the evidence leaves a real choice open, such as two readings of a rule, two "
+                  f"methods or a bolder change, {offer}. An alternative is a complete replacement for solve.py: "
+                  "it is tried out under the name solve.py, together with your other files, and the version that "
+-                 "scores best is kept. This costs no round. Put shared code in other modules, keep these "
++                 "scores best is kept; if they score the same, solve.py is, so let that be the one you trust most. "
++                 "This costs no round. Put shared code in other modules, keep these "
+                  "files small, and never import solve, solve_b or solve_c from any solver file. Say in the notes how "
+                  "they differ.")
+     return text
+@@ -506,23 +533,28 @@
+ SOLVE = "def solve(puzzle):\\n    return puzzle * %d\\n"
+ HEAD = "=== FILE: %s ===\\n"
+ PROBE = "print('probed')\\nopen('tuned/solve.py', 'w').write('def solve(puzzle): return puzzle * 5')\\n"
++MODES = {  # what the third and the fourth reply hold
++    "early": "the third a bad solve.py and a perfect solve_b.py, the fourth a perfect solve.py",
++    "late": "the third a bad solve.py and a bad solve_b.py, the fourth a perfect solve.py",
++    "kept": "the third a bad solve.py and a perfect solve_b.py, the fourth no files",
++}
+ 
+ class Api:
+-    def __init__(self, calls, trials, late=False):
+-        self.calls_left, self.trials_left, self.late, self.n = calls, trials, late, 0
++    def __init__(self, calls, trials, mode="early"):
++        self.calls_left, self.trials_left, self.mode, self.n = calls, trials, mode, 0
+     def ask(self, prompt):
+         assert isinstance(prompt, str)
+         if self.calls_left <= 0:
+             return None
+         self.calls_left -= 1
+         self.n += 1
+-        if self.n == 2:
++        if self.n == 2 or (self.n == 4 and self.mode == "kept"):
+             return "no files here"
+         reply = "Notes.\\n" + HEAD % "solve.py" + SOLVE % (2 if self.n > 3 else 1) + END
+         if self.n == 1:
+             reply += "\\n" + HEAD % "probe.py" + PROBE + END
+         if self.n in (1, 3):
+-            reply += "\\n" + HEAD % "solve_b.py" + SOLVE % (2 if self.n == 3 and not self.late else 3) + END
++            reply += "\\n" + HEAD % "solve_b.py" + SOLVE % (2 if self.n == 3 and self.mode != "late" else 3) + END
+         return reply
+     def ask_many(self, prompts):
+         return [self.ask(p) for p in prompts]
+@@ -541,14 +573,13 @@
+ 
+ practice = [{"id": "p%d" % n, "puzzle": n, "answer": 2 * n} for n in range(1, 41)]
+ start = {"solve.py": "def solve(puzzle):\\n    return None\\n"}
+-for late in (False, True):
+-    made = improve.improve(dict(start), "Double the number.", practice, Api(4, 400, late))
++for mode, held in MODES.items():
++    made = improve.improve(dict(start), "Double the number.", practice, Api(4, 400, mode))
+     assert isinstance(made, dict) and isinstance(made.get("solve.py"), str), "improve() returned no solver"
+     space = {}
+     exec(made["solve.py"], space)
+     assert space["solve"](3) == 6, ("improve() did not return the best solver. The first reply held bad ones and a "
+-                                    "probe.py, the second no files, the third a bad solve.py and a solve_b.py that "
+-                                    "was " + ("bad too" if late else "perfect") + ", the fourth a perfect solve.py")
++                                    "probe.py, the second no files, " + held)
+ record = {"drafts": [], "score_on_new_puzzles": 0.5, "error": None, "budget": {"calls": 4, "trials": 400}}
+ own = {"improve.py": open("improve.py", encoding="utf-8").read()}
+ kept = improve.rewrite(dict(own), record, Api(0, 0))
+@@ -583,6 +614,7 @@
+             break
+         feedback = ("\n\nYOUR DRAFT, which passed a short rehearsal with a stand-in api\n" + show(draft)
+                     + "\nLook it over for mistakes and weak spots, and send the files that need changes, complete. "
++                    "Files you leave out stay as they are in this draft. "
+                     "If nothing needs changing, reply without any file.")
+     return good
+ 

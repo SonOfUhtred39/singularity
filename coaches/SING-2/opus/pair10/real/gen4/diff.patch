@@ -1,0 +1,176 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -4,10 +4,12 @@
+ request carries the evidence so far: scores by level, failures, notes of earlier sessions, what a local run of the
+ draft showed for each puzzle (time, crash, printed diagnostics), and the output of an optional probe.py, a script the
+ model may send along to test its ideas on all practice puzzles. A reply may also name switches: other values for
+-constants in solve.py. Spare try-outs go into scoring them, and the settings that earn more are kept.
++constants in solve.py. Spare try-outs go into scoring them, and the settings that earn more are kept. Settings that had
++to wait are tried on the best draft at the end, if try-outs are left.
+ rewrite() writes the next improver, and runs each candidate against a fake api before trusting it.
+ """
+ 
++import ast
+ import json
+ import os
+ import re
+@@ -66,6 +68,8 @@
+ - Return answers in the same form and types as in the examples. An example answer may be one of several good
+   ones, or the only one accepted: judge which from the description and the scores.
+ - If the rules allow it, let the program check its own answer against them before returning it.
++- If answers can earn partial credit, work out from the description and any scores you see what exactly is
++  rewarded. Let the program compute that value itself, and return the answer with the highest one it can find.
+ - If the answer needs search, choose an algorithm that copes with the hardest level, keep the best valid answer
+   found so far, and stop by the clock at about 1.4 seconds in all. Take the starting time inside solve(), not at
+   import, so that a test script can call solve() many times. Guard risky parts with try/except so that a crash
+@@ -179,6 +183,20 @@
+             except Exception as exc:  # one bad reply must not cost the calls that are left
+                 print(f"a reply could not be handled: {exc!r}")
+                 note += f"\n\nAn earlier reply could not be handled in full: {clip(repr(exc), 500)}"
++    use_leftovers(state, tested, api)
++
++
++def use_leftovers(state, tested, api):
++    """Spend try-outs that nobody needs any more on settings that had to wait, on top of the best draft."""
++    best = state["best"]
++    if best is None or api.trials_left < len(tested):
++        return
++    settings = []
++    for attempt in [best] + [a for a in reversed(state["attempts"]) if a is not best]:
++        for setting in attempt["untried"]:
++            if setting not in settings:
++                settings.append(setting)
++    try_switches(best, settings, tested, api, 0)
+ 
+ 
+ def handle(reply, base, tested, practice, api, state, waiting):
+@@ -195,7 +213,7 @@
+         return f"\n\nAN EXPERIMENT\nNotes: {notes_of(reply)}\nIt printed:\n{output}"
+     if api.trials_left < len(tested):
+         return ""
+-    attempt = {"files": draft, "notes": notes_of(reply), "probe": output, "local": {},
++    attempt = {"files": draft, "notes": notes_of(reply), "probe": output, "local": {}, "untried": [],
+                "switches": [complaint] if complaint else [], **score(draft, tested, api)}
+     state["attempts"].append(attempt)
+     keep_best(state, attempt)
+@@ -235,6 +253,30 @@
+     return [s for s in settings if isinstance(s, dict) and s][:MOST_SWITCHES], ""
+ 
+ 
++def constants(source):
++    """The names assigned at the top level of a source, each with the repr of its last value, or None if computed."""
++    found = {}
++    try:
++        body = ast.parse(source).body
++    except (SyntaxError, ValueError):
++        return found
++    for node in body:
++        if isinstance(node, ast.Assign):
++            targets = node.targets
++        elif isinstance(node, ast.AnnAssign) and node.value is not None:
++            targets = [node.target]
++        else:
++            continue
++        try:
++            value = repr(ast.literal_eval(node.value))
++        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
++            value = None
++        for target in targets:
++            if isinstance(target, ast.Name):
++                found[target.id] = value
++    return found
++
++
+ def try_switches(attempt, settings, tested, api, drafts_to_come):
+     """Score other settings of the draft with try-outs that no later draft needs, and keep what earns more."""
+     spare = api.trials_left - drafts_to_come * len(tested)
+@@ -242,14 +284,18 @@
+     for setting in settings:
+         label = clip(json.dumps(setting), 400)
+         source = attempt["files"].get("solve.py", "")
+-        unknown = [k for k in setting if not k.isidentifier()
+-                   or not re.search(rf"^{re.escape(k)}\s*(?::[^=\n]+)?=(?!=)", source, flags=re.M)]
++        present = constants(source)
++        unknown = [k for k in setting if k not in present]
+         if unknown:
+             attempt["switches"].append(
+                 f"{label}: not tried, solve.py has no line at its top level that starts with NAME = for {unknown}")
+             continue
++        if all(present[k] == repr(v) for k, v in setting.items()):
++            attempt["switches"].append(f"{label}: not tried, solve.py has these values already")
++            continue
+         if allowed <= 0:
+             attempt["switches"].append(f"{label}: not tried, no try-outs to spare")
++            attempt["untried"].append(setting)
+             continue
+         lines = "".join(f"{k} = {v!r}\n" for k, v in setting.items())
+         draft = {**attempt["files"], "solve.py": source.rstrip("\n") + "\n\n# setting chosen by trial\n" + lines}
+@@ -493,7 +539,7 @@
+     if best["probe"]:
+         parts.append(f"Its {PROBE} printed:\n{best['probe']}")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in best["scores"].items()}))
+-    parts += failures(best, tested, shown)
++    parts += failures(state, tested, shown)
+     parts += others(state, tested)
+     if best["score"] > 0.999:
+         parts.append("\nIt solves all practice puzzles. Look for what could go wrong on new ones: rules guessed from "
+@@ -501,13 +547,15 @@
+     else:
+         parts.append("\nWrite a better version. First find out why points are lost: a wrong or missing rule, a bug, a "
+                      "weak method or lack of time. Trace a failed puzzle by hand and go for the cause that costs the "
+-                     "most points over all levels. Treat the notes as claims, not facts: a rule that a known answer "
+-                     "contradicts is wrong. Check a changed rule against puzzles that are solved now, too. If small "
+-                     "repairs have stopped helping, replace the method. Keep what works.")
++                     "most points over all levels. Where a score lies between 0 and 1, work out how it follows from "
++                     "the answer given, and aim the program at exactly that. Treat the notes as claims, not facts: a "
++                     "rule that a known answer contradicts is wrong. Check a changed rule against puzzles that are "
++                     "solved now, too. If small repairs have stopped helping, replace the method. Keep what works.")
+     return "\n".join(parts)
+ 
+ 
+-def failures(best, tested, shown):
++def failures(state, tested, shown):
++    best = state["best"]
+     submitted = {r["id"]: r.get("submitted") for r in best["report"]["results"]}
+     levels = {}
+     for n, p in enumerate(tested):
+@@ -525,12 +573,27 @@
+         else:
+             head = show_puzzle(p, n)
+         block = (f"{head}\nscore {best['scores'].get(p['id'], 0):.2f}, the draft said: "
+-                 f"{clip(json.dumps(submitted.get(p['id']), default=str), 3000)}{local_line(best['local'].get(p['id']))}")
++                 f"{clip(json.dumps(submitted.get(p['id']), default=str), 3000)}{better_answer(state, p['id'])}"
++                 f"{local_line(best['local'].get(p['id']))}")
+         if used and used + len(block) > FAILED_CHARS:
+             continue
+         parts.append(block)
+         used += len(block)
+     return parts
++
++
++def better_answer(state, puzzle_id):
++    """The answer of another attempt that earned more on this puzzle, as text to add to its block."""
++    best = state["best"]
++    rivals = [a for a in state["attempts"] if a is not best]
++    if not rivals:
++        return ""
++    rival = max(rivals, key=lambda a: a["scores"].get(puzzle_id, 0))
++    points = rival["scores"].get(puzzle_id, 0)
++    if points <= best["scores"].get(puzzle_id, 0) + 0.005:
++        return ""
++    said = next((r.get("submitted") for r in rival["report"]["results"] if r["id"] == puzzle_id), None)
++    return f"\nanother attempt scored {points:.2f} with: {clip(json.dumps(said, default=str), 1500)}"
+ 
+ 
+ def others(state, tested):
+@@ -553,7 +616,9 @@
+         code = show(rival["files"])
+         if gain(rival) >= 0.5 and len(code) <= RIVAL_CHARS:
+             parts.append(f"\nThe attempt that scored {rival['score']:.3f} has strengths the best draft lacks. Take over "
+-                         f"what is better in it. Its files:\n{code}\n(end of the other attempt)")
++                         "what is better in it. If the program can judge answers itself, it may run both methods "
++                         "within the time limit and return the better answer. Its files:\n"
++                         f"{code}\n(end of the other attempt)")
+     return parts
+ 
+ 

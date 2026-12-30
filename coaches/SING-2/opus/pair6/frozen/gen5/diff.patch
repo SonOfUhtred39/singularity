@@ -1,0 +1,201 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -1,11 +1,12 @@
+ """An improver.
+ 
+ improve() builds a solver for a world: two independent drafts, then refinements of the best one. Every refinement
+-sees scores, failures with processor time and tracebacks, a sweep over all practice puzzles that reveals slow cases and
+-exceptions the solver swallowed, the notes and rival drafts of earlier sessions, and the output of experiments
+-(explore.py) that earlier sessions asked for. An experiment may also write tuned.py, a module of settled switches,
+-fitted constants or tables; it joins the solver if that raises the score. At the end a rival draft is packed in as a
+-backup that answers when the best one crashes, if the score does not suffer.
++sees scores, failures with processor time and tracebacks, what rival drafts answered there, a sweep over all practice
++puzzles that reveals slow cases and exceptions the solver swallowed, the notes and rival drafts of earlier sessions, and
++the output of experiments (explore.py) that earlier sessions asked for. An experiment may also write tuned.py, a module
++of settled switches, fitted constants or tables; it joins the solver if that raises the score. A draft that solves all
++practice puzzles gets one review aimed at new puzzles. At the end a rival draft is packed in as a backup that answers
++when the best one crashes, if the score does not suffer.
+ rewrite() writes the next improver: draft, smoke test with a fake api, review. Only a version that runs is returned.
+ """
+ 
+@@ -21,8 +22,8 @@
+ import time
+ 
+ SHOWN_CHARS = 80000  # room for practice puzzles in the request
+-FAILED = 8  # failed puzzles printed in full with the best draft
+-FAILED_CHARS = 30000
++FAILED = 10  # failed puzzles printed in full with the best draft
++FAILED_CHARS = 40000
+ BRIEF_CHARS = 8000  # room for the other failures, in short
+ RIVAL_CHARS = 40000  # room for the source of a rival draft
+ BROKEN_CHARS = 40000  # room for a reply that could not be used
+@@ -33,6 +34,7 @@
+ TUNED_BYTES = 60000
+ TUNED_SHOWN = 8000  # characters of it printed in a request
+ BACKUP = "backup_solver.py"  # the rival draft packed into the final solver
++PERFECT = 0.9999
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -93,8 +95,9 @@
+ 
+ EXPLORE = EXPLORE_BASICS + """
+ The next session, which improves on your work, sees the first and last few thousand characters explore.py prints.
+-Use that too to settle what you are unsure of: test rival hypotheses over all practice puzzles, print the
+-counterexamples compactly, compare parameters.
++Use that too to settle what you are unsure of: test rival hypotheses over all practice puzzles, print for each how many
++puzzles it fits and the smallest counterexamples, compare parameters. Make the tests independent sections, each in its
++own try block and the most important first, so that a mistake in one does not lose the findings of the others.
+ Before the first file, write a few lines of notes for that session: the rules you are sure of, those you guess, and
+ what to try next. It remembers nothing else. Always send a solver too, not the experiment alone.
+ """
+@@ -150,11 +153,15 @@
+     tested = practice[:size]
+     request, shown = build_request(files, world, practice)
+     drafts, clock = [], [0.0]
++    reviewed = False  # whether a perfect draft has had its review
+ 
+     prompts = [request + EXPLORE]
+     if api.calls_left >= 3:
+         prompts.append(request + EXPLORE + SECOND_VIEW)
+-    replies = api.ask_many(prompts) or []
++    try:
++        replies = api.ask_many(prompts) or []
++    except Exception:  # the calls that remain may still work
++        replies = []
+     for _ in range(20):
+         broken = []
+         for reply in replies:
+@@ -165,8 +172,10 @@
+             if problem:
+                 broken.append((problem, reply or ""))
+         best = pick(drafts)
+-        if api.calls_left <= 0 or api.trials_left < size or (best and best["score"] > 0.9999):
++        perfect = bool(best) and best["score"] > PERFECT
++        if api.calls_left <= 0 or api.trials_left < size or (perfect and reviewed):
+             break
++        reviewed = perfect
+         prompt = request
+         if best:
+             best["described"] = True
+@@ -176,7 +185,7 @@
+                 prompt += (f"\n\nTHE BEST DRAFT SO FAR scored {best['score']:.3f} out of 1. "
+                            "Write a better version of it. The draft:\n" + show_draft(best["files"]))
+         prompt += describe_broken(broken)
+-        prompt += "\n" + (EXPLORE if api.calls_left > 1 else LAST)
++        prompt += "\n" + (EXPLORE if api.calls_left > 1 and not perfect else LAST)
+         try:
+             replies = [api.ask(prompt)]
+         except Exception:  # a failed call must not lose the drafts
+@@ -198,8 +207,9 @@
+         del changed[TUNED]  # the solver works without it
+     base = pick(drafts)
+     # drafts of the first round start from the original files, later ones from the best
+-    start = base["files"] if base and base.get("described") else files
+-    if explore and not changed and base and base.get("described"):  # an experiment alone still tells something
++    refines = bool(base and base.get("described"))
++    start = base["files"] if refines else files
++    if explore and not changed and refines:  # an experiment alone still tells something
+         experiment(base, explore, drafts, tested, practice, api, clock)
+         return "it held an experiment but no solver"
+     draft = {**start, **changed}
+@@ -208,7 +218,7 @@
+         return problem
+     if api.trials_left < len(tested):
+         return "no trials left"
+-    entry = {"number": len(drafts) + 1, "files": draft, **measure(draft, tested, api),
++    entry = {"number": len(drafts) + 1, "files": draft, **measure(draft, tested, api), "refines": refines,
+              "notes": clip(reply.split("=== FILE:")[0].strip(), 4000), "explored": ""}
+     drafts.append(entry)
+     if explore:
+@@ -398,18 +408,29 @@
+ 
+ def describe(best, drafts, tested, shown, clock):
+     scores = best["scores"]
+-    parts = [f"\n\nTHE BEST DRAFT SO FAR (draft {best['number']}) scored {best['score']:.3f} out of 1 on "
+-             f"{len(tested)} practice puzzles. Write a better version of it. Find the cause behind the failures rather "
+-             "than patching single cases, and start over if its approach is wrong. Tell apart failures from a wrong "
+-             "or missing rule, from a weak search, and from lack of time, and work first on the cause that costs the "
+-             "most points. Do not break what it already solves. The draft:",
+-             show_draft(best["files"])]
++    others = [d for d in drafts if d is not best]
++    head = (f"\n\nTHE BEST DRAFT SO FAR (draft {best['number']}) scored {best['score']:.3f} out of 1 on "
++            f"{len(tested)} practice puzzles. ")
++    if best["score"] > PERFECT:
++        head += ("Nothing is left to fix there, but new puzzles will differ. Review it for what could still fail: rules "
++                 "the practice puzzles hardly test, special cases that were fitted rather than understood, cases that "
++                 "raise exceptions, and larger puzzles that take too long. Change only what you have a clear reason to "
++                 "change, and send the complete solver. The draft:")
++    else:
++        head += ("Write a better version of it. Find the cause behind the failures rather "
++                 "than patching single cases, and start over if its approach is wrong. Tell apart failures from a wrong "
++                 "or missing rule, from a weak search, and from lack of time, and work first on the cause that costs the "
++                 "most points. Do not break what it already solves. The draft:")
++    parts = [head, show_draft(best["files"])]
+     if best["notes"]:
+         parts.append("Notes of its author, which may be mistaken:\n" + best["notes"])
+     if best["error"]:
+         parts.append(f"First error: {clip(str(best['error']), 3000)}")
+     if best["log"]:
+         parts.append(f"It printed: {clip(str(best['log']), 3000)}")
++    if drafts[-1] is not best and drafts[-1].get("refines"):
++        parts.append(f"The latest attempt to improve on it, draft {drafts[-1]['number']}, did not succeed. Do not repeat "
++                     "it: doubt the assumptions both share, and go after another cause or use another method.")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in scores.items()}))
+     levels = [[scores[p["id"]] for p in tested[n::5]] for n in range(5)]
+     parts.append("Mean per level, easiest first: " + ", ".join(f"{mean(v):.2f}" for v in levels if v))
+@@ -426,7 +447,7 @@
+ 
+     failed, count = [], [0] * 5
+     for n, p in enumerate(tested):
+-        if scores[p["id"]] < 0.9999:
++        if scores[p["id"]] < PERFECT:
+             failed.append((count[n % 5], n % 5, n, p))
+             count[n % 5] += 1
+     failed = [f[3] for f in sorted(failed, key=lambda f: f[:3])]  # every level, the easiest first
+@@ -437,11 +458,17 @@
+     except Exception:
+         pass
+     if failed:
+-        parts.append("\nSOME PUZZLES IT DID NOT FULLY SOLVE")
++        parts.append("\nSOME PUZZLES IT DID NOT FULLY SOLVE. Where drafts agree on a wrong answer, suspect a rule they "
++                     "all misread.")
+     room, printed = FAILED_CHARS, 0
+     for p in failed[:FAILED]:
+-        block = (f"{show_puzzle(p)}\nthe draft said: {clip(said(best, p), 6000)}\n"
++        own = said(best, p)
++        block = (f"{show_puzzle(p)}\nthe draft said: {clip(own, 6000)}\n"
+                  f"score: {scores[p['id']]:.2f}\n")
++        for d in others:
++            answer = said(d, p)
++            answer = "the same" if answer == own else clip(answer, 1500)
++            block += f"draft {d['number']} said: {answer} (score {d['scores'][p['id']]:.2f})\n"
+         if runs.get(p["id"]):
+             block += "run again with a limit of 4 seconds instead of 2: " + clip(runs[p["id"]], 1500)
+         if len(block) > room and room < FAILED_CHARS:
+@@ -460,7 +487,6 @@
+     if brief:
+         parts.append("\nOTHER PUZZLES IT DID NOT FULLY SOLVE, IN SHORT\n" + "\n".join(brief))
+ 
+-    others = [d for d in drafts if d is not best]
+     room = RIVAL_CHARS
+     for d in sorted(others, key=lambda d: -d["score"]):
+         gained = [i for i in scores if d["scores"][i] > scores[i] + 1e-6]
+@@ -550,11 +576,15 @@
+ with open("puzzle.json") as f:
+     puzzle = json.load(f)
+ own = {name for name in os.listdir(".") if name.endswith(".py")}
+-raised, last = {}, [None]
++raised, last, events = {}, [None], [0]
+ 
+ def on_raise(code, offset, exc):
+     try:
+-        if exc is last[0] or len(raised) >= 5 or isinstance(exc, (StopIteration, GeneratorExit)):
++        events[0] += 1
++        if events[0] > 5000 or len(raised) >= 5:  # enough seen, stop slowing the solver down
++            sys.monitoring.set_events(4, 0)
++            return
++        if exc is last[0] or isinstance(exc, (StopIteration, GeneratorExit)):
+             return
+         name = os.path.basename(code.co_filename)
+         if name not in own:

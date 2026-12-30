@@ -1,0 +1,286 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -1,8 +1,8 @@
+ """The improver.
+ 
+ improve() builds a solver for a world. Each call sees the practice puzzles, the best draft, how it failed, how long it
+-ran, the notes of earlier calls, and the output of a probe: a throwaway analysis script that an earlier reply asked to
+-run. A reply may also hold variants of solve.py; spare trials decide which one is kept.
++ran, the scores of all attempts, the notes of earlier calls, and the output of a probe: a throwaway analysis script that
++an earlier reply asked to run. A reply may also hold variants of solve.py; spare trials decide which one is kept.
+ rewrite() writes the next improver: a draft, a dry run against a stand-in api, a review, a dry run again.
+ """
+ 
+@@ -20,8 +20,9 @@
+ SOURCE_CHARS = 40000  # room for the source of a dropped attempt
+ VARIANT_CHARS = 8000  # room for the source of each variant that was not chosen
+ MAX_VARIANTS = 2  # per session, if the trials allow
+-NOTE_CHARS = 4000
+-PROBE_CHARS = 12000
++NOTE_CHARS = 5000
++PROBE_CHARS = 16000
++RECORD_CHARS = 20000
+ PROBE_SECONDS = 90
+ TIMER_SECONDS = 45
+ DRY_RUN_SECONDS = 120
+@@ -52,19 +53,26 @@
+ How to do well:
+ - First work out the exact rules. The description may leave things out or be vague; the practice answers settle
+   it. Check each rule by hand against several examples, the odd ones included, before you rely on it.
++- Work out how answers are scored as well: only an exact match, any valid answer, or by quality. Where quality counts,
++  the given answers may not be the best possible ones.
+ - Then pick the strongest algorithm that fits the time limit: exact where possible, otherwise a good quick answer
+   improved by search until about 1.5 seconds of processor time are used. Always return a well-formed answer, also
+-  when something raises an exception or time runs out.
++  when something raises an exception or time runs out. Where the rules let the solver check its own answer, have it
++  do so before returning.
+ - New puzzles differ from the practice ones. Never store practice answers or special-case single puzzles.
+-  Where the rules stay uncertain, prefer the simplest rule that explains all the evidence.
++  Where the rules stay uncertain, prefer the simplest rule that explains all the evidence. Handle cases that the
++  rules allow but the practice puzzles happen not to show.
+ 
+ You may also send {PROBE}, a throwaway script that is not part of the solver. It is run once, for at most
+-{PROBE_SECONDS} seconds, in a directory with the solver's files and practice.json (a list of {{"id", "puzzle", "answer"}}
+-with all practice puzzles). The end of this request in the next session shows what it printed. Use it to
+-settle what you cannot settle by reading: test competing rules on all the puzzles, find counterexamples, compare
+-settings, measure time. It may import the solver's modules, for example to show where a rule and the given answers
+-first disagree. Print compact, labelled results, the most important first. It comes on top of the solver:
+-send your best solver in the same reply.
++{PROBE_SECONDS} seconds on 2 processor cores, in a directory with the solver's files, practice.json (a list of
++{{"id", "puzzle", "answer"}} with all practice puzzles) and attempts.json (a list with every attempt so far, those of the
++same reply included: {{"session", "label", "score", "results": [{{"id", "submitted", "score"}}]}}). The end of this
++request in the next session shows what it printed. Use it to settle what you cannot settle by reading: test competing
++rules on all the puzzles, find counterexamples, work out how scores come about, compare settings, measure time. It may
++import the solver's modules, for example to show where a rule and the given answers first disagree. Catch exceptions
++around each part, so that one mistake does not lose the rest. Print compact, labelled results, the most important first.
++It comes on top of the solver: send your best solver in the same reply. While anything is uncertain and sessions remain,
++a probe is nearly always worth sending.
+ 
+ When the end of this request allows variants, you may also send variant_1.py and so on: each is tried in place of
+ solve.py, together with the other files of your reply, and the one that scores best on the practice puzzles is kept as
+@@ -72,7 +80,7 @@
+ must not import solve; put shared code into another module, so that solve.py and the variants stay short.
+ 
+ Every session is fresh. Before the files, write brief notes for the next one: rules established and their evidence,
+-open questions, ideas not yet tried.
++open questions, ideas tried and how they did, ideas not yet tried.
+ 
+ {FORM}
+ """
+@@ -203,13 +211,14 @@
+     shown = choose_shown(practice)
+     request = build_request(files, world, practice, shown)
+     best, best_score, best_scores = files, -1.0, {}
+-    standing, note, probe_note, notes = "", "", "", []
++    standing, note, probe_note, notes, history = "", "", "", [], []
+     for turn in range(calls):
+         if api.calls_left <= 0 or api.trials_left < len(ids):
+             break
+         last = turn == calls - 1
+         extra = variants_allowed(api.trials_left // len(ids), calls - turn)
+-        reply = ask(api, request + standing + show_notes(notes) + note + probe_note + closing(calls - turn - 1, extra))
++        reply = ask(api, request + standing + safely(show_history, history) + show_notes(notes) + note + probe_note
++                    + closing(calls - turn - 1, extra))
+         if not reply:
+             continue
+         changed = parse_files(reply)
+@@ -220,7 +229,7 @@
+         if probe and not changed:
+             note = f"\n\nTHE LAST REPLY held only {PROBE} and no solver."
+             if not last:
+-                probe_note = run_probe(probe, best, practice)
++                probe_note = safely(run_probe, probe, best, practice, history)
+             continue
+ 
+         attempts = split_variants(changed, extra)
+@@ -238,6 +247,8 @@
+                     scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+                     outcomes.append({"label": label, "part": part, "draft": draft, "report": report, "scores": scores,
+                                      "score": sum(scores.values()) / len(ids)})
++                    history.append({"session": turn + 1, "label": label, "score": outcomes[-1]["score"],
++                                    "results": report["results"]})
+                 except Exception as exc:
+                     problem = f"it could not be tried out: {exc!r}"
+             if problem:
+@@ -247,22 +258,23 @@
+             if changed:
+                 note += "\nIts files:\n" + clip(show(changed), SOURCE_CHARS)
+             if probe and not last:
+-                probe_note = run_probe(probe, best, practice)
++                probe_note = safely(run_probe, probe, best, practice, history)
+             continue
+ 
+         top = max(outcomes, key=lambda o: o["score"])  # the first one, if several are equal
+         if top["score"] > best_score:
+             best, best_score, best_scores, note = top["draft"], top["score"], top["scores"], ""
+-            standing = describe(best, top["report"], tried, best_score, shown)
++            standing = (safely(describe, best, top["report"], tried, best_score, shown)
++                        or f"\n\nTHE BEST DRAFT SO FAR scored {best_score:.3f} out of 1:\n{show(best)}")
+             if not last and best_score < 0.9999:
+-                standing += measure_time(best, tried)
++                standing += safely(measure_time, best, tried)
+         else:
+-            note = describe_dropped(top["part"], top["report"], top["score"], top["scores"], best_scores)
+-        note += describe_variants(outcomes, top, problems)
++            note = safely(describe_dropped, top["part"], top["report"], top["score"], top["scores"], best_scores)
++        note += safely(describe_variants, outcomes, top, problems)
+         if best_score >= 0.9999:
+             break
+         if not last:
+-            probe_note = run_probe(probe, top["draft"], practice) if probe else ""
++            probe_note = safely(run_probe, probe, top["draft"], practice, history) if probe else ""
+     return best
+ 
+ 
+@@ -271,6 +283,22 @@
+         return api.ask(prompt)
+     except Exception:
+         return None
++
++
++def safely(function, *args):
++    """The text the function returns, or nothing if it fails: a missing remark must not cost the job."""
++    try:
++        return function(*args)
++    except Exception:
++        return ""
++
++
++def to_json(value):
++    """JSON where possible. Submitted answers may hold anything, such as keys that JSON does not allow."""
++    try:
++        return json.dumps(value, default=str)
++    except Exception:
++        return json.dumps(repr(value))
+ 
+ 
+ def variants_allowed(runs_left, sessions_left):
+@@ -297,7 +325,8 @@
+ 
+ 
+ def rewrite(files, record, api):
+-    request = "\n".join([IMPROVER % record["budget"], "\nTHE PROGRAM", show(files), "\nITS LAST JOB", json.dumps(record)])
++    request = "\n".join([IMPROVER % record["budget"], "\nTHE PROGRAM", show(files), "\nITS LAST JOB",
++                         clip(to_json(record), RECORD_CHARS)])
+     good, current, feedback = None, {}, ""
+     for _ in range(REWRITE_CALLS):
+         if api.calls_left <= 0:
+@@ -330,11 +359,17 @@
+     return f"the dry run on a toy job {status}. It printed:\n{clip(output, 5000)}"
+ 
+ 
+-def run_probe(source, files, practice):
++def run_probe(source, files, practice, history):
+     problem = check({PROBE: source})
+     if problem:
+         return f"\n\nTHE LAST PROBE was not run: {problem}"
+-    output, status = run_script(source, PROBE, files, {"practice.json": json.dumps(practice)}, PROBE_SECONDS)
++    try:
++        attempts = json.dumps(history, default=str)
++    except Exception:  # keep the shape, with the submitted answers as text
++        attempts = json.dumps([{**a, "results": [{**r, "submitted": repr(r.get("submitted"))} for r in a["results"]]}
++                               for a in history], default=str)
++    extra = {"practice.json": json.dumps(practice), "attempts.json": attempts}
++    output, status = run_script(source, PROBE, files, extra, PROBE_SECONDS)
+     return (f"\n\nTHE LAST PROBE, run with the files of the last usable attempt:\n{clip(source, PROBE_CHARS)}\n"
+             f"It {status} and printed:\n{clip(output, PROBE_CHARS) or '(nothing)'}")
+ 
+@@ -424,21 +459,58 @@
+     return "\n\nNOTES OF EARLIER SESSIONS, oldest first; they may be mistaken:\n" + "\n---\n".join(notes)
+ 
+ 
++def show_history(history):
++    """The scores of all attempts, and the puzzles that none of them solved. Empty with fewer than two attempts."""
++    if len(history) < 2:
++        return ""
++    reached = {}
++    for attempt in history:
++        for r in attempt["results"]:
++            reached[r["id"]] = max(reached.get(r["id"], 0), r["score"] or 0)
++    open_ones = {i: round(s, 3) for i, s in reached.items() if s < 0.9999}
++    lines = [f"session {a['session']}, {a['label']}: {a['score']:.3f}" for a in history]
++    return ("\n\nALL ATTEMPTS SO FAR\n" + "\n".join(lines)
++            + f"\nTaking the best attempt for each puzzle would give {sum(reached.values()) / max(1, len(reached)):.3f}. "
++            "If scores have stopped rising, question the rules and the approach rather than adjusting details."
++            + "\nPuzzles without full marks in any attempt, with the best score reached: " + json.dumps(open_ones))
++
++
+ def show_puzzle(p):
+     return f"--- {p['id']}\npuzzle: {json.dumps(p['puzzle'])}\nanswer: {json.dumps(p['answer'])}"
++
++
++def scoring_evidence(tried, points, results):
++    """What the scores say about how answers are judged."""
++    differ, same_low = [], []
++    for p, s in zip(tried, points):
++        submitted = (results.get(p["id"]) or {}).get("submitted")
++        same = to_json(submitted) == to_json(p["answer"])
++        if s >= 0.9999 and not same:
++            differ.append(p["id"])
++        elif s < 0.9999 and same:
++            same_low.append(p["id"])
++    full = sum(s >= 0.9999 for s in points)
++    partial = sum(0 < s < 0.9999 for s in points)
++    text = (f"How it was judged: {full} with full marks, {partial} with part marks, {len(points) - full - partial} with "
++            f"none. Full marks although the answer differs from the given one: {json.dumps(differ)}.")
++    if same_low:
++        text += f" Less than full marks although it equals the given one: {json.dumps(same_low)}."
++    return text
+ 
+ 
+ def describe(draft, report, tried, score, shown):
+     parts = [f"\n\nTHE BEST DRAFT SO FAR scored {score:.3f} out of 1 on {len(tried)} practice puzzles. "
+              "Write a better version of it. Find the cause behind the failures rather than patching single cases, and "
+-             "replace the approach if it has reached its limit. The draft:", show(draft)]
+-    if report["error"]:
++             "replace the approach if it has reached its limit. This draft is kept unless a new one scores higher, so a "
++             "bold attempt risks nothing. The draft:", show(draft)]
++    if report.get("error"):
+         parts.append(f"First error: {clip(str(report['error']), 3000)}")
+-    if report["log"]:
++    if report.get("log"):
+         parts.append(f"It printed: {clip(str(report['log']), 3000)}")
+     results = {r["id"]: r for r in report["results"]}
+     points = [(results.get(p["id"]) or {}).get("score") or 0 for p in tried]
+     parts.append("Score per puzzle: " + json.dumps({p["id"]: round(s, 3) for p, s in zip(tried, points)}))
++    parts.append(scoring_evidence(tried, points, results))
+     levels = [points[n::5] for n in range(5)]
+     parts.append("Mean per level, easiest first: " + ", ".join(f"{sum(s) / len(s):.2f}" for s in levels if s))
+     shown_ids = {p["id"] for p in shown}
+@@ -453,7 +525,7 @@
+             result = results.get(p["id"]) or {}
+             puzzle = (f"--- {p['id']} (printed above)\nanswer: {json.dumps(p['answer'])}"
+                       if p["id"] in shown_ids else show_puzzle(p))
+-            text = (f"{puzzle}\nthe draft said: {clip(json.dumps(result.get('submitted'), default=str), 5000)}\n"
++            text = (f"{puzzle}\nthe draft said: {clip(to_json(result.get('submitted')), 5000)}\n"
+                     f"score: {result.get('score')}")
+             if used and used + len(text) > FAILED_CHARS:
+                 continue
+@@ -472,7 +544,8 @@
+     better, worse = compare(scores, best_scores)
+     return (f"\n\nTHE LAST ATTEMPT at a better version scored {score:.3f} and was dropped; files you leave out stay as in "
+             f"the best draft. Better than the best draft on: {json.dumps(better)}. Worse on: {json.dumps(worse)}. "
+-            f"First error: {clip(str(report['error']), 3000)}\nWhat it had changed:\n{clip(show(changed), SOURCE_CHARS)}")
++            f"First error: {clip(str(report.get('error')), 3000)}\n"
++            f"What it had changed:\n{clip(show(changed), SOURCE_CHARS)}")
+ 
+ 
+ def describe_variants(outcomes, top, problems):
+@@ -486,7 +559,7 @@
+             continue
+         better, worse = compare(o["scores"], top["scores"])
+         parts.append(f"{o['label']} scored {o['score']:.3f}. Better than the strongest on: {json.dumps(better)}. "
+-                     f"Worse on: {json.dumps(worse)}. First error: {clip(str(o['report']['error']), 1000)}\n"
++                     f"Worse on: {json.dumps(worse)}. First error: {clip(str(o['report'].get('error')), 1000)}\n"
+                      f"Its source:\n{clip(o['part'].get('solve.py', ''), VARIANT_CHARS)}")
+     parts += [f"Not tried, {problem}" for problem in problems]
+     return "\n".join(parts)
+@@ -525,7 +598,7 @@
+             return f"{name} is not an allowed file name"
+         try:
+             compile(text, name, "exec")
+-        except (SyntaxError, ValueError) as exc:
++        except Exception as exc:
+             return f"{name} does not compile: {exc}"
+     if len(files) > 10:
+         return "there are more than 10 files"

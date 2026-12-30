@@ -1,0 +1,154 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -6,7 +6,8 @@
+ one is kept. So each fresh session starts from what the earlier ones learned, and from measurements it could not
+ make itself. In the first round some practice puzzles are held back, so that the first scores also tell how well the
+ rules carry over to unseen puzzles; later rounds see everything. A perfect practice score does not end the job: the
+-calls left go to what new puzzles may still break.
++calls left go to what new puzzles may still break. The last round may bring more variants, as far as trials are left,
++so that one bad change does not sink the good ones sent with it.
+ rewrite() writes the next improver, and runs every draft against a stand-in api before trusting it.
+ """
+ 
+@@ -29,7 +30,8 @@
+ PROBE_SECONDS = 120
+ PROBE_CHARS = 16000
+ PRINTED = "WHAT IT PRINTED:\n"
+-VARIANTS = ("solve_b.py", "solve_c.py")
++VARIANTS = ("solve_b.py", "solve_c.py", "solve_d.py", "solve_e.py")
++USUAL_VARIANTS = 2  # in every round but the last, which may use all the trials that are left
+ LOCAL_SECONDS = 45  # for timing one draft here
+ WORK_SECONDS = 540  # for all timing and probing of one job; the improver itself gets 600
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+@@ -63,6 +65,8 @@
+   tuned until a puzzle passes, is a guess: look for the plain mechanism that explains it along with the rest.
+ - Prefer an exact method. Where search is needed, make it an anytime search that keeps its best answer so far
+   and returns by about 1.5 seconds. Wrap risky parts so that some valid answer always comes back.
++- Scores between 0 and 1 mean that partly right answers earn something. Where the full answer is out of reach,
++  return the one that should earn the most.
+ 
+ Notes: begin your reply with short notes, before the first file. You will not remember this session; the
+ notes are handed to the next one. Say which rules you confirmed and on how many examples, which ideas you ruled
+@@ -71,10 +75,11 @@
+ Probe: you may also send a file named {PROBE}. It is not part of the solver. It is run once, after your draft
+ has been tried, for up to {PROBE_SECONDS} seconds of real time on 2 cores with 700 MB of memory, and what it prints
+ (up to {PROBE_CHARS} characters) is shown to the next session. In its working directory are your solver's files, to
+-import, practice.json (all practice puzzles, a list of {{"id", "puzzle", "answer"}}) and results.json
+-({{id: {{"submitted", "score"}}}} for your draft). Use it for what you cannot do by hand: test competing hypotheses on
+-all the data, compare variants or settings, find where an intermediate step goes wrong. If the scoring rule can be
+-rebuilt, write it down as code, check it against results.json, and use it to measure alternatives. Once the rules are
++import, practice.json (all practice puzzles, a list of {{"id", "puzzle", "answer"}}), results.json
++({{id: {{"submitted", "score"}}}} for your draft) and scored.json (a list of {{"id", "submitted", "score"}} with every
++different answer that any version so far has given). Use it for what you cannot do by hand: test competing hypotheses
++on all the data, compare variants or settings, find where an intermediate step goes wrong. If the scoring rule can be
++rebuilt, write it down as code, check it against scored.json, and use it to measure alternatives. Once the rules are
+ mostly known, it can also make fresh puzzles like the hardest ones, and look for crashes, slow cases, and cases where
+ the solver disagrees with a simpler, slower method. Print compact conclusions with a few telling cases, the most
+ important first, and guard each part so that one error does not lose the rest.
+@@ -117,7 +122,7 @@
+ # ---------------------------------------------------------------- building a solver
+ 
+ def improve(files, world, practice, api):
+-    state = {"best": dict(files), "score": -1.0, "results": {}, "worked": 0.0}
++    state = {"best": dict(files), "score": -1.0, "results": {}, "worked": 0.0, "answers": []}
+     try:
+         build(files, world, practice, api, state)
+     except Exception as exc:  # whatever happens, hand over the best solver so far
+@@ -165,7 +170,7 @@
+             probed = ""
+             if probe and not last:
+                 probed = work(state, PROBE_SECONDS, probe_report, probe, state["best"], practice, state["results"],
+-                              "the best draft so far")
++                              state["answers"], "the best draft so far")
+             history.append(remember(number, "no usable solver", notes, probed))
+             continue
+ 
+@@ -183,6 +188,10 @@
+         for a in attempts:
+             for i, s in a["scores"].items():
+                 ever[i] = max(s, ever.get(i, 0))
++            for r in a["report"]["results"]:
++                entry = {"id": r["id"], "submitted": r["submitted"], "score": r["score"]}
++                if entry not in state["answers"]:
++                    state["answers"].append(entry)
+         if number == 1:
+             carried = carry_over(scores, first_shown)
+ 
+@@ -209,7 +218,7 @@
+             outcome = f"scored {score:.3f} and was dropped"
+         probed = ""
+         if probe:
+-            probed = work(state, PROBE_SECONDS, probe_report, probe, draft, practice, results, which)
++            probed = work(state, PROBE_SECONDS, probe_report, probe, draft, practice, results, state["answers"], which)
+         history.append(remember(number, outcome, notes, probed))
+ 
+ 
+@@ -273,8 +282,11 @@
+ def spare_variants(api, size):
+     """How many variants the next reply may bring, keeping enough trials for the rounds after it."""
+     later = api.calls_left - 1
+-    reserve = later + (len(VARIANTS) if later > 0 else 0)  # variants help most in the last round
+-    return max(0, min(len(VARIANTS), api.trials_left // size - 1 - reserve))
++    if later > 0:
++        most, reserve = USUAL_VARIANTS, later + USUAL_VARIANTS  # variants help most in the last round
++    else:
++        most, reserve = len(VARIANTS), 0
++    return max(0, min(most, api.trials_left // size - 1 - reserve))
+ 
+ 
+ def take_variants(changed):
+@@ -307,7 +319,8 @@
+         return ""
+     parts = ["\n\nVERSIONS sent together in that reply: "
+              + ", ".join(f"{a['name']} scored {a['score']:.3f}" for a in attempts)
+-             + f". {chosen['name']} was the best and is the solve.py shown above. The others:"]
++             + f". {chosen['name']} was the best and is the solve.py shown above. Where versions win on different "
++               "puzzles, look for the rule that explains both. The others:"]
+     for a in attempts:
+         if a is chosen:
+             continue
+@@ -364,14 +377,19 @@
+                  "are sure makes it sounder, and keep the rest as it is. If nothing needs changing, reply with a "
+                  "short note and no files.")
+     if spare > 0:
+-        names = " and ".join(VARIANTS[:spare])
+-        text += (f"\n\nVariants: besides solve.py you may send {names}. Each is a full replacement for solve.py that "
++        names = ", ".join(VARIANTS[:spare])
++        text += (f"\n\nVariants: besides solve.py you may send up to {spare} more: {names}. Each is a full replacement "
++                 "for solve.py that "
+                  "also defines solve(puzzle). All are tried on the practice puzzles, and the best takes the place of "
+                  "solve.py; among equals solve.py wins, so put the reading you find most plausible there. "
+                  "The trials for them are set aside and cost nothing, so whenever a rule, a method or a "
+                  "setting is in doubt, send the other likely choice as a variant instead of only guessing. "
+                  "Keep them short by putting shared code in a module of another name that each of "
+                  "them imports; they must not import solve or one another.")
++        if calls == 1 and not perfect:
++            text += (" One bad change can sink the good ones sent with it, and then all of them are lost. So let one "
++                     "variant hold only the repairs you are surest of, and let the others differ in which of the "
++                     "doubtful changes they include.")
+     return text
+ 
+ 
+@@ -423,7 +441,8 @@
+             text = f"--- {p['id']} (shown above)\nanswer: {clip(json.dumps(p['answer']), 2000)}"
+         else:
+             text = clip(show_puzzle(p), 6000)
+-        text += f"\nthe draft said: {clip(json.dumps(submitted.get(p['id'])), 2000)}"
++        text += (f"\nthe draft said, for a score of {scores[p['id']]:.2f}: "
++                 f"{clip(json.dumps(submitted.get(p['id'])), 2000)}")
+         if len(text) > room:
+             continue  # a shorter one may still fit
+         room -= len(text)
+@@ -520,10 +539,10 @@
+     return "\n".join(parts)
+ 
+ 
+-def probe_report(probe, draft, practice, results, which):
++def probe_report(probe, draft, practice, results, answers, which):
+     with tempfile.TemporaryDirectory() as folder:
+         write_files(folder, {**draft, PROBE: probe, "practice.json": json.dumps(practice),
+-                             "results.json": json.dumps(results)})
++                             "results.json": json.dumps(results), "scored.json": json.dumps(answers)})
+         text, late = run(PROBING, folder, PROBE_SECONDS)
+     ending = f"\n(stopped after {PROBE_SECONDS} seconds)" if late else ""
+     return (f"\n\nTHE PROBE sent with the last reply, run with the files of {which}:\n{clip(probe, 12000)}\n"

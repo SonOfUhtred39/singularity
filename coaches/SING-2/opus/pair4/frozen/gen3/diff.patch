@@ -1,0 +1,252 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -2,13 +2,15 @@
+ 
+ improve() builds a solver for a world: two independent drafts written side by side, then rounds that repair the
+ best one, guided by scores, wrong answers, crashes, running times and the output of analysis scripts the model
+-asked for. A draft that solves all practice puzzles gets one review for new puzzles.
++asked for. Drafts may leave doubtful rules open as options, which spare try-outs settle without another call.
++A draft that solves all practice puzzles gets one review for new puzzles.
+ rewrite() writes the next improver: a draft, a dry run of it in a made-up world, and a review.
+ """
+ 
+ import json
+ import re
+ 
++from improve_options import tune
+ from improve_timing import time_notes
+ from improve_tools import crash_notes, dry_run, run_probe
+ 
+@@ -52,6 +54,18 @@
+   confirm, and which are still in doubt. The next version is written by someone who sees only the files.
+ """
+ 
++OPTIONS = """
++Optional: where the evidence leaves a rule open, do not just guess. Make the readings switchable, and they are
++tried out on the practice puzzles for you; the best combination found is kept. For this, send a file options.py
++with nothing in it but two literal dictionaries, for example
++OPTIONS = {"ties": "first", "wraps": False}
++ALTERNATIVES = {"ties": ["last"], "wraps": [True]}
++and let the solver use "from options import OPTIONS". OPTIONS holds your best guesses, ALTERNATIVES the other
++readings worth trying, the most doubtful rules first. Values are changed one at a time, and often only three to
++eight changes can be tried, so list real doubts about rules, not numbers to be fitted. Explain each option in the
++docstring of solve.py, since comments in options.py get lost. Drop options that are settled.
++"""
++
+ ANGLES = [
+     "\nWork out the precise rules first, then implement them faithfully with the most reliable exact method.",
+     "\nAnother programmer is writing the obvious solution. Be the sceptic: list the points where the description "
+@@ -61,10 +75,10 @@
+ 
+ PROBE = """
+ Optional: besides the solver files, you may also send a file probe.py. It is not part of the solver and does not
+-replace it. It is run once, for at most 60 seconds, in a folder with your solver files and practice.json, the full
+-list of {"id", "puzzle", "answer"}. What it prints (keep it under 6000 characters) is shown to whoever writes the
+-next version. Use it to test hypotheses about rules you are unsure of, over all practice puzzles, and label its
+-output clearly.
++replace it: the solver files are needed in this reply in any case. It is run once, for at most 60 seconds, in a
++folder with your solver files and practice.json, the full list of {"id", "puzzle", "answer"}. What it prints (keep
++it under 6000 characters) is shown to whoever writes the next version. Use it to test hypotheses about rules you
++are unsure of, over all practice puzzles, and label its output clearly.
+ """
+ 
+ REPAIR = ("Write a better version of it. Find the cause behind each group of failures and fix that cause; if "
+@@ -124,16 +138,17 @@
+             if best["report"]:
+                 request += standing(best, other, tested, seen)
+             request += "".join(findings[-3:] + notes)
++            request += "\n" + OPTIONS
+             if api.calls_left > count and not reviewing:
+-                request += "\n" + PROBE
++                request += PROBE
+             prompts = [request + (ANGLES[n] if first else "") + "\n\n" + FORM for n in range(count)]
+-            replies = api.ask_many(prompts) if count > 1 else [api.ask(prompts[0])]
++            replies = (api.ask_many(prompts) if count > 1 else [api.ask(prompts[0])]) or []
+             notes, first = [], False
+             base = best["files"] if best["report"] else files
+-            for reply in replies or []:
++            for n, reply in enumerate(replies):
+                 changed = parse_files(reply or "") or lone_block(reply or "")
+                 probe = changed.pop("probe.py", None)
+-                draft = {**base, **changed}
++                draft = drop_unused_options({**base, **changed}, changed)
+                 if probe and api.calls_left > 0:
+                     findings.append("\n\nAN ANALYSIS SCRIPT sent with an earlier draft:\n" + clip(probe, 8000)
+                                     + "\nIt printed:\n" + run_probe(draft, probe, practice))
+@@ -144,7 +159,12 @@
+                 if api.trials_left < len(tested):
+                     break
+                 attempt = evaluate(draft, tested, api)
+-                if attempt["score"] > best["score"] or (reviewing and attempt["score"] >= best["score"]):
++                try:
++                    reserve = reserved(api, len(tested), len(replies) - n - 1)
++                    attempt = tune(attempt, tested, evaluate, api, reserve, SOLVED)
++                except Exception as exc:  # the untuned draft is still good
++                    print(f"tune() stopped early: {exc!r}")
++                if attempt["score"] >= best["score"]:  # on a tie the later one, written with more knowledge
+                     if best["report"]:
+                         other = best
+                     best = attempt
+@@ -153,6 +173,22 @@
+     except Exception as exc:  # whatever happens, hand in the best solver so far
+         print(f"improve() stopped early: {exc!r}")
+     return best["files"]
++
++
++def reserved(api, full, waiting):
++    """Trials that settling the options of one draft must leave: a full try-out for every reply to come, and a
++    fair share of the spare ones for the drafts waiting in this round and for the later rounds together."""
++    needed = full * (api.calls_left + waiting)
++    spare = max(0, api.trials_left - needed)
++    return needed + spare - spare // (waiting + 1 + (1 if api.calls_left > 0 else 0))
++
++
++def drop_unused_options(draft, changed):
++    """Without an options.py left over from the draft before, if the new solver no longer uses it."""
++    if "options.py" in draft and "options.py" not in changed:
++        if not any(re.search(r"\boptions\b", text) for name, text in draft.items() if name != "options.py"):
++            return {name: text for name, text in draft.items() if name != "options.py"}
++    return draft
+ 
+ 
+ def unusable(problem, changed, probe, reply):
+@@ -199,6 +235,9 @@
+              "Average on the puzzles its first author saw: "
+              + average([scores.get(p["id"], 0) for p in tested if p["id"] in seen_ids])
+              + "; on the others: " + average([scores.get(p["id"], 0) for p in tested if p["id"] not in seen_ids])]
++    if best.get("tuning"):
++        parts.append("Its options were tried out, and options.py above holds the best values found:\n"
++                     + clip("\n".join(best["tuning"]), 4000))
+     timing = time_notes(best["files"], tested)
+     if timing:
+         parts.append(timing)
+--- gen2/improve_options.py
++++ gen3/improve_options.py
+@@ -0,0 +1,80 @@
++"""Settles the open questions of a draft with spare try-outs instead of model calls.
++
++A draft may hold options.py with two literal dictionaries: OPTIONS, the values the solver uses, and ALTERNATIVES,
++other values worth trying. tune() changes one value at a time and keeps each change that raises the score.
++"""
++
++import ast
++
++
++def read_options(files):
++    """(OPTIONS, ALTERNATIVES) of a draft, or None if it has no options.py of the agreed form."""
++    try:
++        found = {}
++        for node in ast.parse(files["options.py"]).body:
++            if (isinstance(node, ast.Assign) and len(node.targets) == 1
++                    and isinstance(node.targets[0], ast.Name)):
++                found[node.targets[0].id] = ast.literal_eval(node.value)
++            elif not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
++                return None
++        if set(found) != {"OPTIONS", "ALTERNATIVES"} or not all(isinstance(v, dict) for v in found.values()):
++            return None
++        return found["OPTIONS"], found["ALTERNATIVES"]
++    except Exception:
++        return None
++
++
++def candidates(options, alternatives):
++    """Pairs of name and value: the first alternative of every option, then the second ones, and so on."""
++    lists = {name: list(values) for name, values in alternatives.items()
++             if name in options and isinstance(values, (list, tuple))}
++    for depth in range(max(map(len, lists.values()), default=0)):
++        for name, values in lists.items():
++            if depth < len(values):
++                yield name, values[depth]
++
++
++def tune(attempt, tested, evaluate, api, reserve, solved):
++    """The attempt with the best option values found, leaving at least reserve trials unused.
++
++    A change is tried on the unsolved puzzles first, and on the others only if it helps there.
++    """
++    found = read_options(attempt["files"])
++    if not found:
++        return attempt
++    options, alternatives = found
++    notes = []
++    for name, value in candidates(options, alternatives):
++        if repr(value) == repr(options[name]):
++            continue
++        scores = attempt["scores"]
++        failed = [p for p in tested if scores.get(p["id"], 0) < solved]
++        passed = [p for p in tested if scores.get(p["id"], 0) >= solved]
++        if not failed or api.trials_left - reserve < len(tested):
++            break
++        changed = {**options, name: value}
++        files = {**attempt["files"],
++                 "options.py": f"OPTIONS = {changed!r}\nALTERNATIVES = {alternatives!r}\n"}
++        part = evaluate(files, failed, api)
++        before = sum(scores.get(p["id"], 0) for p in failed)
++        after = sum(part["scores"].values())
++        note = (f"- {name} = {value!r} instead of {options[name]!r}: {before:.2f} -> {after:.2f} points on the "
++                f"{len(failed)} puzzles not solved until then")
++        if after > before + 1e-9:
++            merged, reports = dict(part["scores"]), [part["report"]]
++            if passed:
++                rest = evaluate(files, passed, api)
++                merged.update(rest["scores"])
++                reports.append(rest["report"])
++            score = sum(merged.values()) / len(tested)
++            note += f"; overall {attempt['score']:.3f} -> {score:.3f}"
++            if score > attempt["score"] + 1e-9:
++                report = {"results": [r for one in reports for r in one["results"]],
++                          "error": next((one.get("error") for one in reports if one.get("error")), None),
++                          "log": "\n".join(str(one["log"]) for one in reports if one.get("log"))}
++                attempt = {"files": files, "score": score, "scores": merged, "report": report}
++                options = changed
++                note += ", kept"
++        notes.append(note)
++    return {**attempt, "tuning": notes}
++
+--- gen2/improve_tools.py
++++ gen3/improve_tools.py
+@@ -22,10 +22,11 @@
+ print("returned", json.dumps(answer)[:200], "after", round(time.process_time() - start, 2), "s of processor time")
+ '''
+ 
+-# A made-up world: the answer is twice the number. The first replies are flawed, so repair paths run as well.
++# A made-up world: the answer is twice the number. The first replies are flawed, so repair paths run as well,
++# and the second one has an option to settle.
+ # Then rewrite() is run twice: with useless replies, and with a marked copy of the improver as the reply.
+ DRY_RUN = '''\
+-import json, os, sys
++import json, os, sys, types
+ sys.path.insert(0, ".")
+ os.environ["IMPROVER_DRY_RUN"] = "1"
+ import improve
+@@ -55,6 +56,11 @@
+         self.trials_left -= len(ids)
+         space, results, error = {"__name__": "solve"}, [], None
+         try:
++            for name, text in files.items():
++                if name != "solve.py":
++                    module = types.ModuleType(name[:-3])
++                    exec(text, module.__dict__)
++                    sys.modules[name[:-3]] = module
+             exec(files["solve.py"], space)
+         except Exception as exc:
+             error = repr(exc)
+@@ -71,7 +77,9 @@
+ puzzles = {p["id"]: p for p in practice}
+ start = {"solve.py": "def solve(puzzle):\\n    return None\\n"}
+ replies = [reply("def solve(puzzle):\\n    return 2 * puzzle['n'] if puzzle['n'] % 2 else None"),
+-           reply("def solve(puzzle):\\n    return 1 // (puzzle['n'] % 3) and 2 * puzzle['n']"),
++           reply("from options import OPTIONS\\ndef solve(puzzle):\\n"
++                 "    return 2 * puzzle['n'] if puzzle['n'] % 3 <= OPTIONS['most'] else 1 // 0")
++           + reply("OPTIONS = {'most': 0}\\nALTERNATIVES = {'most': [0, 1]}", "options.py"),
+            "no files here",
+            reply("def solve(puzzle):\\n    return 2 * puzzle['n']")]
+ api = Api(4, 400, replies)
+@@ -166,6 +174,6 @@
+         return "in a dry run with instant replies it did not finish within 120 seconds"
+     if code != 0 or "DRY RUN PASSED" not in output:
+         return "it failed a dry run in a trivial world:\n" + output[-3500:]
+-    if "stopped early" in output:  # improve() prints this when it survives an exception of its own
++    if "stopped early" in output:  # printed when improve() survives an exception of its own
+         return "improve() ran into an exception of its own in a dry run in a trivial world:\n" + output[-3500:]
+     return None

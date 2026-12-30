@@ -1,0 +1,236 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -2,7 +2,8 @@
+ 
+ improve() builds a solver for a world: write a draft, optional alternatives and an analysis script, run them all, and
+ feed scores, errors, processor time, script output and notes into the next request. The best draft on the practice
+-puzzles wins; one with the full score gets a single review for how well it will hold on new puzzles.
++puzzles wins; one with the full score gets a review for how well it will hold on new puzzles, repeated only if the
++reviewed version is broken. When an attempt brings no gain, the next request asks for a different approach.
+ rewrite() writes the next improver: write a draft, run it on a toy world, look it over, return the last that works.
+ """
+ 
+@@ -54,10 +55,14 @@
+   special-case practice puzzles. Prefer the simplest rule that explains all examples; a rule or constant
+   supported by only one or two of them is a guess. Handle cases the description allows even if no example
+   shows them.
++- If the description says how answers are scored, aim at exactly that score.
+ - Prefer an exact method. Where search is needed, first get a valid answer quickly, then improve it until
+-  about 1.5 seconds of processor time are used, and return the best found.
++  about 1.5 seconds of processor time are used, and return the best found. Check the clock inside every
++  loop or recursion that can grow with the puzzle.
+ - If the rules can be simulated or an answer can be checked, let the program check its own answer before
+   returning it, and try another way if the check fails.
++- If the examples leave several readings open for one puzzle, let the program return the answer that is
++  most likely, or that earns the most on average, not just the first one that fits.
+ - Always return an answer of the right form, also when something unexpected happens: catch exceptions
+   around the risky parts and fall back to the best guess.
+ 
+@@ -67,21 +72,31 @@
+ """
+ 
+ EXPLORING = f"""\
+-You may also include a file {EXPLORE}. It is not part of the solver. It is run once, for at most {EXPLORE_SECONDS} seconds, with
+-2 processor cores and 800 MB of memory, in a directory with your solver files, practice.json, the list of ALL
+-practice puzzles as {{"id", "puzzle", "answer"}}, and results.json, the list of {{"id", "submitted", "score"}} that
+-your solve.py just got on them (it may be empty or cover only some). The next request shows what it printed (about
+-{EXPLORE_CHARS} characters). Use it to settle what you cannot settle by reading: test rival hypotheses about the rules on all
+-practice puzzles, count how often each holds, print counterexamples, compare parameters or variants. If you fit
+-parameters, fit on one part of the puzzles and check on the rest. Label what it prints, so it can be understood
+-without the script, and print the most important results early, in case it is stopped."""
++Also include a file {EXPLORE}, unless nothing is uncertain any more: requests are scarce, and this is the only way to
++gather evidence between them. It is not part of the solver. It is run once, for at most {EXPLORE_SECONDS} seconds, with
++2 processor cores and 800 MB of memory, in a directory with your solver files (alternatives included), practice.json,
++the list of ALL practice puzzles as {{"id", "puzzle", "answer"}}, and results.json, the list of
++{{"id", "submitted", "score"}} that your solve.py just got on them (it may be empty or cover only some). The next
++request shows what it printed (about {EXPLORE_CHARS} characters). Use it to settle what you cannot settle by reading:
++test rival hypotheses about the rules on all practice puzzles, count how often each holds, print counterexamples,
++compare parameters or variants. If you fit parameters, fit on one part of the puzzles and check on the rest. If scores
++can be partial, work out from results.json how they are computed; a scorer of your own then lets the script compare
++many variants. Test several hypotheses at once, each in its own try block, so that one error does not lose the rest.
++Label what it prints, so it can be understood without the script, and print the most important results early, in case
++it is stopped."""
++
++STALLED = """\
++The last draft that was tried brought no gain, so more small changes of the same kind are unlikely to help. Step back:
++list the assumptions the best draft rests on, including those the notes call certain, and check each against the failed
++puzzles from the raw data. Then decide what limits the score (a misread rule, a missing rule, a weak search, too little
++time, a wrong form of answer) and change that, with a different approach if need be."""
+ 
+ REVIEW = """\
+-The best draft has the full score on the practice puzzles, so this request is a review, and the last one. What
+-counts now is new puzzles. Look for what could still fail there: rules or constants that rest on a few examples,
+-cases the description allows but no example shows, special cases that should be general, puzzles larger or harder than
+-these, processor time close to the limit, exceptions without a fallback. Fix what you find and change nothing else.
+-Your version replaces the draft if it keeps the full score. If you find nothing worth fixing, reply without files."""
++The best draft has the full score on the practice puzzles, so this request is a review. What counts now is new
++puzzles. Look for what could still fail there: rules or constants that rest on a few examples, cases the description
++allows but no example shows, special cases that should be general, puzzles larger or harder than these, processor time
++close to the limit, exceptions without a fallback. Fix what you find and change nothing else. Your version replaces the
++draft if it keeps the full score. If you find nothing worth fixing, reply without files."""
+ 
+ IMPROVER = f"""\
+ Below is a Python program that improves other programs by calling a language model: you. It wrote this
+@@ -142,6 +157,7 @@
+ GOOD = block("solve.py", "def solve(puzzle):\n    return puzzle * 2")
+ MORE = GOOD + block("alt_1.py", "def solve(puzzle):\n    return 2 * puzzle  # puzzle * 2") + block(
+     "explore.py", "import json\nprint(len(json.load(open('practice.json'))))")
++BROKEN = block("solve.py", "def solve(puzzle:\n    return")
+ 
+ class Api:
+     def __init__(self, replies, perfect=False):
+@@ -167,7 +183,8 @@
+ practice = [{"id": f"p{n}", "puzzle": n, "answer": n * 2} for n in range(40)]
+ start = {"solve.py": "def solve(puzzle):\n    return None\n"}
+ for replies, perfect in (([GOOD, "nonsense", GOOD, None], False), ([GOOD] * 4, False), ([MORE] * 4, False),
+-                         ([None] * 4, False), ([MORE] * 4, True), ([GOOD, "nothing to fix", None, None], True)):
++                         ([None] * 4, False), ([MORE] * 4, True), ([GOOD, "nothing to fix", None, None], True),
++                         ([GOOD, BROKEN, GOOD, None], True)):
+     api = Api(replies, perfect)
+     out = improve.improve(dict(start), "Double the number.", practice, api)
+     assert api.trials_left >= 0, "improve() ran more practice puzzles than allowed"
+@@ -189,20 +206,25 @@
+     ids = [p["id"] for p in tried]
+     base, shown = build_request(files, world, practice)
+     best, best_score, best_scores, best_results, standing = dict(files), -1.0, {}, [], ""
+-    history, note, last_script, reviewed = [], "", "", False
++    history, note, last_script, done, stalled = [], "", "", False, False
+     for attempt in range(1, rounds + 1):
+-        if api.calls_left <= 0 or api.trials_left < len(ids) or reviewed:
++        if api.calls_left <= 0 or api.trials_left < len(ids) or done:
+             break
+-        reviewed = best_score >= FULL  # this request is the review, and nothing follows it
+-        last = reviewed or api.calls_left == 1
+-        allowed = 0 if reviewed else alternatives_allowed(api.trials_left, len(ids), api.calls_left)
+-        if reviewed:
++        reviewing = best_score >= FULL  # nothing follows a review, unless its version turns out broken
++        last = reviewing or api.calls_left == 1
++        allowed = 0 if reviewing else alternatives_allowed(api.trials_left, len(ids), api.calls_left)
++        if reviewing:
+             plan = "\n\n" + REVIEW
+         elif last:
+             plan = ("\n\nThis is the last request. If your draft scores below the best one, the best one is kept, so a "
+                     "substantial improvement is safe to try. Keep what works, and make sure it holds on new puzzles.")
++            if allowed:
++                plan += (" Nothing can be repaired afterwards, so use the alternatives below to spread the risk: for "
++                         "example the surest improvement in one file and a bolder one in another.")
+         else:
+             plan = f"\n\nAfter this one, {api.calls_left - 1} more request(s) can follow.\n{EXPLORING}"
++        if stalled and not reviewing:
++            plan = "\n\n" + STALLED + plan
+         if allowed:
+             plan += "\n" + alternatives_text(allowed)
+         past = "\n\nATTEMPTS SO FAR\n" + "\n".join(history) if history else ""
+@@ -211,6 +233,8 @@
+         entry = f"--- Attempt {attempt}"
+         try:
+             reply = api.ask(base + standing + past + note + plan) or ""
++            if reviewing and reply and "=== FILE:" not in reply:
++                break  # reviewed, and nothing to fix
+             changed = parse_files(reply)
+             script = changed.pop(EXPLORE, None)
+             alts = {name: changed.pop(name) for name in list(changed) if ALT.fullmatch(name)}
+@@ -268,8 +292,9 @@
+                 listed = ", ".join(f"{o[2]} {o[0]:.3f}" for o in outcomes)
+                 details = f" It held several drafts: {listed}; {label} is the one meant here.{details}"
+             rivals = "" if last else describe_rivals(top, outcomes, ids)
+-            if score > best_score or (reviewed and score >= FULL):
++            if score > best_score or (reviewing and score >= FULL):
+                 best, best_score, best_scores, best_results, note = draft, score, scores, report["results"], rivals
++                stalled, done = False, reviewing
+                 history.append(f"{entry} scored {score:.3f} and was the best at that point.{details}")
+                 standing = (f"\n\nTHE BEST DRAFT SO FAR (attempt {attempt}) scored {score:.3f} out of 1 on {len(ids)} "
+                             "practice puzzles. Write a better version of it. Find the causes behind the failures, not "
+@@ -283,13 +308,15 @@
+                     spent += time.monotonic() - began
+                 standing += "\n" + describe(report, tried, scores, runs, shown)
+             else:
++                stalled = True
+                 history.append(f"{entry} scored {score:.3f}, no better than the best, and was dropped.{details}")
+                 gained, lost = compare(scores, best_scores, ids)
+                 own = {name: text for name, text in draft.items() if best.get(name) != text}
+                 note = (f"\n\nTHE LAST ATTEMPT was dropped with {score:.3f}. Against the best draft it did better on "
+                         f"{json.dumps(gained)} and worse on {json.dumps(lost)}. "
+                         f"First error: {clip(str(report.get('error')), 3000)}\n"
+-                        "Keep what helped, drop what hurt, or take another way. The files it changed:\n"
++                        + describe_losses(lost, tried, report)
++                        + "Keep what helped, drop what hurt, or take another way. The files it changed:\n"
+                         + clip(show(own), 40000) + rivals)
+         except Exception as exc:  # never lose the best draft
+             history.append(f"{entry} could not be fully evaluated: {exc!r}")
+@@ -300,6 +327,15 @@
+     """The puzzles on which the first scores are higher, and those on which they are lower."""
+     return ([i for i in ids if scores.get(i, 0) > others.get(i, 0)],
+             [i for i in ids if scores.get(i, 0) < others.get(i, 0)])
++
++
++def describe_losses(lost, tried, report):
++    """What a dropped draft said on some of the puzzles where it did worse than the best one."""
++    said = {r["id"]: r.get("submitted") for r in report["results"]}
++    chosen = set(lost[:6])
++    lines = [f"On {p['id']} it said {clip(json.dumps(said.get(p['id']), default=str), 600)}; "
++             f"the answer is {clip(json.dumps(p['answer']), 600)}\n" for p in tried if p["id"] in chosen]
++    return "Some puzzles where it did worse:\n" + "".join(lines) if lines else ""
+ 
+ 
+ def describe_rivals(top, outcomes, ids):
+@@ -343,13 +379,17 @@
+     for _ in range(3):
+         if api.calls_left <= 0:
+             break
+-        changed = parse_files(api.ask(request + feedback) or "")
++        reply = api.ask(request + feedback) or ""
++        changed = parse_files(reply)
++        if good and reply and not changed and "=== FILE:" not in reply:
++            break  # looked over, and nothing to change
+         draft = {**files, **(good or {}), **changed}
+         problem = check(changed) or check_improver(draft)
+         if problem is None:
+             good = draft
+             feedback = ("\n\nYOUR DRAFT\n" + show(draft) + "\nIt ran without errors on a toy world. Look it over for "
+-                        "mistakes and weak spots, and write the final version.")
++                        "mistakes and weak spots, and write the final version. If nothing is worth changing, reply "
++                        "without files.")
+         else:
+             feedback = f"\n\nYour last reply was unusable: {problem}"
+             if changed:
+@@ -365,12 +405,13 @@
+     for p in practice:
+         block = show_puzzle(p)
+         if blocks and len(block) > room:
+-            break
++            continue  # a smaller one may still fit
+         blocks.append(block)
+         shown.add(p["id"])
+         room -= len(block)
+     parts = [SOLVER, "\nTHE WORLD\n" + world, "\nTHE FILES AT THE START", show(files),
+-             f"\nPRACTICE PUZZLES, {len(blocks)} of {len(practice)}. They come in five levels of difficulty, in turn."]
++             f"\nPRACTICE PUZZLES, {len(blocks)} of {len(practice)}. The full list goes through five levels of "
++             "difficulty in turn, easiest first; puzzles for which there was no room are left out here."]
+     return "\n".join(parts + blocks), shown
+ 
+ 
+@@ -403,7 +444,7 @@
+     failed = [p for p in tried if scores.get(p["id"], 0) < FULL]
+     if failed:
+         parts.append("Puzzles without the full score:")
+-    room = FAILED_CHARS
++    room, omitted = FAILED_CHARS, 0
+     for p in failed:
+         i = p["id"]
+         head = f"--- {i} (printed above)\nanswer: {clip(json.dumps(p['answer']), 3000)}" if i in shown else show_puzzle(p)
+@@ -412,10 +453,12 @@
+         if i in runs:
+             block += f"\nwhen run again: {runs[i]}"
+         if len(block) > room:
+-            parts.append("(more were left out)")
+-            break
++            omitted += 1
++            continue
+         parts.append(block)
+         room -= len(block)
++    if omitted:
++        parts.append(f"({omitted} more were left out for lack of room)")
+     return "\n".join(parts)
+ 
+ 

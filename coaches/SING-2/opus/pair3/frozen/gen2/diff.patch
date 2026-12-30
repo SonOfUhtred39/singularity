@@ -1,0 +1,322 @@
+--- gen1/improve.py
++++ gen2/improve.py
+@@ -2,6 +2,7 @@
+ 
+ improve() builds a solver for a world. Each call sees the practice puzzles, the best draft, how it failed, the
+ notes of earlier calls, and the output of a probe: a throwaway analysis script that an earlier reply asked to run.
++A reply may also hold variants of solve.py; spare try-outs decide between them.
+ rewrite() writes the next improver: a draft, a dry run against a stand-in api, a review, a dry run again.
+ """
+ 
+@@ -12,14 +13,17 @@
+ import subprocess
+ import sys
+ import tempfile
++import traceback
++from types import SimpleNamespace
+ 
+ PUZZLE_CHARS = 60000  # room for practice puzzles in the request
+ FAILED_CHARS = 30000  # room for failed puzzles
+ FAILED_PER_LEVEL = 4
+-SOURCE_CHARS = 40000  # room for the source of a dropped attempt
+-NOTE_CHARS = 4000
+-PROBE_CHARS = 12000
+-PROBE_SECONDS = 90
++SOURCE_CHARS = 40000  # room for the source of dropped attempts
++NOTE_CHARS = 5000
++PROBE_CHARS = 14000
++PROBE_SECONDS = 120
++MAX_VARIANTS = 2  # per reply, on top of solve.py
+ DRY_RUN_SECONDS = 120
+ REWRITE_CALLS = 3  # at most, if the budget allows
+ MEMORY_BYTES = 900 * 1024 * 1024  # per started process
+@@ -48,18 +52,28 @@
+ How to do well:
+ - First work out the exact rules. The description may leave things out or be vague; the practice answers settle
+   it. Check each rule by hand against several examples, the odd ones included, before you rely on it.
++- Work out how answers are scored as well: whether a practice answer is the only right one or one of several, and
++  whether a partly right or less than optimal answer still earns something. Scores of earlier drafts are evidence.
+ - Then pick the strongest algorithm that fits the time limit: exact where possible, otherwise a good quick answer
+   improved by search until about 1.5 seconds of processor time are used. Always return a well-formed answer, also
+   when something raises an exception or time runs out.
+ - New puzzles differ from the practice ones. Never store practice answers or special-case single puzzles.
+   Where the rules stay uncertain, prefer the simplest rule that explains all the evidence.
++- When a draft fails on many puzzles, suspect a wrong or missing rule before you tune anything.
++
++You may also send variants, variant_1.py and so on, as many as the end of this request allows. Each is a complete
++replacement for solve.py and is tried out in its place, with the other files of your reply. The one that scores
++best is kept as solve.py. Use them to let the real score decide between competing rules or algorithms, not for
++trivial differences. Send your favourite as solve.py. To keep them short, put shared code in another file that
++solve.py and the variants import; a variant cannot import solve.py, whose place it takes.
+ 
+ You may also send {PROBE}, a throwaway script that is not part of the solver. It is run once, for at most
+-{PROBE_SECONDS} seconds, in a directory with the solver's files and practice.json (a list of {{"id", "puzzle", "answer"}}
+-with all practice puzzles). The end of this request in the next session shows what it printed. Use it to
+-settle what you cannot settle by reading: test competing rules on all the puzzles, find counterexamples, compare
+-settings, measure time. Print compact, labelled results, the most important first. It comes on top of the solver:
+-send your best solver in the same reply.
++{PROBE_SECONDS} seconds, in a directory with the solver's files (the best variant as solve.py), practice.json (a list of
++{{"id", "puzzle", "answer"}} with all practice puzzles) and results.json (a list of {{"id", "submitted", "score"}} from
++trying out those solver files, possibly empty). It has 2 processor cores. The end of this request in the next session
++shows what it printed. Use it to settle what you cannot settle by reading: test competing rules on all the puzzles,
++find counterexamples, compare settings, measure time. Print compact, labelled results, the most important first,
++and print as you go, in case it is stopped. It comes on top of the solver: send your best solver in the same reply.
+ 
+ Every session is fresh. Before the files, write brief notes for the next one: rules established and their evidence,
+ open questions, ideas not yet tried.
+@@ -106,7 +120,10 @@
+ END = "=" * 3 + " END " + "=" * 3
+ SOURCE = "def solve(puzzle):\n    return puzzle + 1  # better\n"
+ SOLVER = "Notes.\n=== FILE: solve.py ===\n" + SOURCE + END + "\n"
+-GOOD = SOLVER + "=== FILE: probe.py ===\nprint('probe ran')\n" + END + "\n"
++GOOD = (SOLVER + "=== FILE: variant_1.py ===\ndef solve(puzzle):\n    return None\n" + END + "\n"
++        + "=== FILE: probe.py ===\nprint('probe ran')\n" + END + "\n")
++VARIANT = SOLVER.replace("solve.py", "variant_1.py") + "=== FILE: shared.py ===\nX = 1\n" + END + "\n"
++CUT_OFF = "Notes.\n=== FILE: solve.py ===\ndef solve(puzzle):\n    return"
+ # Must stay a useless improver: a working one would start dry runs without end.
+ USELESS = "=== FILE: improve.py ===\ndef improve(*args):\n    return {}\n" + END + "\n"
+ 
+@@ -128,18 +145,21 @@
+     def try_out(self, files, ids):
+         ids = list(ids)
+         self.trials_left -= len(ids)
++        assert self.trials_left >= 0, "more try-outs than the budget allows"
+         good = "better" in files["solve.py"]
+         return {"results": [{"id": i, "submitted": 1 if good else None, "score": 0.5 if good else 0.0} for i in ids],
+                 "error": None if good else "ValueError: toy", "log": ""}
+ 
+ 
+-practice = [{"id": f"p{n}", "puzzle": n, "answer": n + 1} for n in range(40)]
+ start = {"solve.py": "def solve(puzzle):\n    return None\n"}
+-for replies in ([SOLVER], [GOOD], [None], ["nothing useful", GOOD]):
+-    out = improve.improve(dict(start), "Add one.", practice, Api(replies))
+-    assert isinstance(out, dict) and "solve.py" in out, "improve() did not return the solver files"
+-    if replies[-1]:
+-        assert "better" in out["solve.py"], "improve() did not return the best draft"
++for size, cases in ((40, ([SOLVER], [GOOD], [None], ["nothing useful", GOOD], [CUT_OFF, GOOD], [VARIANT])),
++                    (150, ([SOLVER], [GOOD], [None], ["nothing useful", GOOD]))):
++    practice = [{"id": f"p{n}", "puzzle": n, "answer": n + 1} for n in range(size)]
++    for replies in cases:
++        out = improve.improve(dict(start), "Add one.", practice, Api(replies))
++        assert isinstance(out, dict) and "solve.py" in out, "improve() did not return the solver files"
++        if replies[-1]:
++            assert "better" in out["solve.py"], "improve() did not return the best draft"
+ record = {"drafts": [], "score_on_new_puzzles": 0.5, "error": None, "budget": {"calls": 4, "trials": 400}}
+ with open(improve.__file__, encoding="utf-8") as f:
+     own = {"improve.py": f.read()}
+@@ -155,56 +175,89 @@
+     if not practice or calls < 1:
+         return files
+     tried = practice[:max(1, api.trials_left // calls)]
+-    ids = [p["id"] for p in tried]
+     shown = choose_shown(practice)
+-    request = build_request(files, world, practice, shown)
+-    best, best_score, best_scores = files, -1.0, {}
+-    standing, note, probe_note, notes = "", "", "", []
++    job = SimpleNamespace(
++        practice=practice, tried=tried, ids=[p["id"] for p in tried], shown=shown,
++        request=build_request(files, world, practice, shown),
++        best=files, best_score=-1.0, best_scores={}, best_results=[],
++        standing="", note="", probe_note="", notes=[])
+     for turn in range(calls):
+-        if api.calls_left <= 0 or api.trials_left < len(ids):
++        if api.calls_left <= 0 or api.trials_left < len(job.ids) or job.best_score >= 0.9999:
+             break
+-        last = turn == calls - 1
+-        reply = api.ask(request + standing + show_notes(notes) + note + probe_note + closing(calls - turn - 1))
+-        if not reply:
+-            continue
+-        changed = parse_files(reply)
+-        text = reply.split("=== FILE:")[0].strip()
+-        if text:
+-            notes.append(clip(text, NOTE_CHARS))
+-        probe = changed.pop(PROBE, None)
+-        if probe and not changed:
+-            note = f"\n\nTHE LAST REPLY held only {PROBE} and no solver."
+-            if not last:
+-                probe_note = run_probe(probe, best, practice)
+-            continue
+-        draft = {**best, **changed}
+-        problem = check(changed) or check(draft)
++        try:
++            take_turn(job, api, calls - turn - 1)
++        except Exception:
++            # The best draft must survive any mistake here. The dry run looks for this output.
++            traceback.print_exc()
++    return job.best
++
++
++def take_turn(job, api, calls_after):
++    """One session: ask, try out what came back, prepare what the next session will see."""
++    # An even share of the try-outs left, so that the later sessions can compare variants too.
++    runs = max(1, api.trials_left // len(job.ids) // (calls_after + 1))
++    reply = api.ask(job.request + job.standing + show_notes(job.notes) + job.note + job.probe_note
++                    + closing(calls_after, min(MAX_VARIANTS, runs - 1)))
++    if not reply:
++        return
++    changed = parse_files(reply)
++    text = reply.split("=== FILE:")[0].strip()
++    if text:
++        job.notes.append(clip(text, NOTE_CHARS))
++    probe = changed.pop(PROBE, None)
++    variants = {name: changed.pop(name) for name in sorted(changed) if re.fullmatch(r"variant_\w*\.py", name)}
++    # Shared files that came with variants only are no attempt of their own.
++    attempts = [("solve.py", changed)] if "solve.py" in changed or (changed and not variants) else []
++    attempts += [(name, {**changed, "solve.py": source}) for name, source in list(variants.items())[:MAX_VARIANTS]]
++
++    problems, outcomes = [], []
++    if is_cut_off(reply):
++        problems.append("\n\nTHE LAST REPLY ended in the middle of a file, which was lost. It was probably too long: "
++                        "think and write more briefly.")
++    if not attempts:
++        problems.append(f"\n\nTHE LAST REPLY held only {PROBE} and no solver." if probe else
++                        "\n\nTHE LAST REPLY was unusable: no complete files found in the required form")
++    for name, change in attempts:
++        draft = {**job.best, **change}
++        problem = check(change) or check(draft)
+         if problem is None and "solve.py" not in draft:
+             problem = "solve.py is missing"
+         if problem:
+-            note = f"\n\nTHE LAST REPLY was unusable: {problem}"
+-            if changed:
+-                note += "\nIts files:\n" + clip(show(changed), SOURCE_CHARS)
+-            if probe and not last:
+-                probe_note = run_probe(probe, best, practice)
++            problems.append(f"\n\nTHE LAST REPLY, with {name} as solve.py, was unusable: {problem}\nIts files:\n"
++                            + clip(show(change), SOURCE_CHARS // len(attempts)))
++            continue
++        if len(outcomes) >= runs or api.trials_left < len(job.ids):
++            problems.append(f"\n\n{name} of the last reply was not tried out, for lack of try-outs.")
+             continue
+         try:
+-            report = api.try_out(draft, ids)
++            report = api.try_out(draft, job.ids)
+             scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+         except Exception as exc:
+-            note = f"\n\nTHE LAST REPLY could not be tried out: {exc!r}"
++            problems.append(f"\n\nTHE LAST REPLY, with {name} as solve.py, could not be tried out: {exc!r}")
+             continue
+-        score = sum(scores.values()) / len(ids)
+-        if score > best_score:
+-            best, best_score, best_scores, note = draft, score, scores, ""
+-            standing = describe(draft, report, tried, score, shown)
+-        else:
+-            note = describe_dropped(changed, report, score, scores, best_scores)
+-        if best_score >= 0.9999:
+-            break
+-        if not last:
+-            probe_note = run_probe(probe, draft, practice) if probe else ""
+-    return best
++        score = sum(scores.values()) / len(job.ids)
++        outcomes.append(SimpleNamespace(name=name, draft=draft, report=report, scores=scores, score=score))
++
++    probe_files, probe_results = job.best, job.best_results
++    if outcomes:
++        winner = max(outcomes, key=lambda o: o.score)
++        probe_files, probe_results = winner.draft, winner.report["results"]
++        losers = outcomes
++        if winner.score > job.best_score:
++            job.best, job.best_score, job.best_scores = winner.draft, winner.score, winner.scores
++            job.best_results = winner.report["results"]
++            losers = [o for o in outcomes if o is not winner]
++            if winner.name != "solve.py":
++                problems.append(f"\n\nThe best draft was sent as {winner.name} and is solve.py now.")
++            job.standing = describe(winner.draft, winner.report, job.tried, winner.score, job.shown)
++        for o in losers:
++            problems.append(describe_dropped(o, job.best, job.best_scores, SOURCE_CHARS // len(losers)))
++    job.note = "".join(problems)
++    if calls_after and job.best_score < 0.9999:
++        if probe:
++            job.probe_note = run_probe(probe, probe_files, job.practice, probe_results)
++        elif outcomes:
++            job.probe_note = ""
+ 
+ 
+ def rewrite(files, record, api):
+@@ -229,23 +282,26 @@
+                         "Write the corrected version.")
+         else:
+             feedback = ("\n\nYOUR DRAFT\n" + show(current) + "\nIt passed a dry run with a stand-in api. Look it over for "
+-                        "mistakes and weak spots, and write the final version. Files you leave out stay as in the draft.")
++                        "mistakes and weak spots: paths the dry run does not reach, budgets of calls, try-outs and time, "
++                        "and whether each request tells its reader all it needs. Then write the final version. "
++                        "Files you leave out stay as in the draft.")
+     return good or files
+ 
+ 
+ def dry_run(files):
+     """None if the improver survives a toy job, otherwise what went wrong."""
+     output, status = run_script(DRY_RUN, "dry_run.py", files, {}, DRY_RUN_SECONDS)
+-    if status == "finished" and "DRY RUN PASSED" in output:
++    if status == "finished" and "DRY RUN PASSED" in output and "Traceback (most recent" not in output:
+         return None
+-    return f"the dry run on a toy job {status}. It printed:\n{clip(output, 5000)}"
+-
+-
+-def run_probe(source, files, practice):
++    return f"the dry run on a toy job {status}, but must pass without a traceback. It printed:\n{clip(output, 5000)}"
++
++
++def run_probe(source, files, practice, results):
+     problem = check({PROBE: source})
+     if problem:
+         return f"\n\nTHE LAST PROBE was not run: {problem}"
+-    output, status = run_script(source, PROBE, files, {"practice.json": json.dumps(practice)}, PROBE_SECONDS)
++    extra = {"practice.json": json.dumps(practice), "results.json": json.dumps(results, default=str)}
++    output, status = run_script(source, PROBE, files, extra, PROBE_SECONDS)
+     return (f"\n\nTHE LAST PROBE, run with the files of the last usable attempt:\n{clip(source, PROBE_CHARS)}\n"
+             f"It {status} and printed:\n{clip(output, PROBE_CHARS) or '(nothing)'}")
+ 
+@@ -309,11 +365,14 @@
+     return "\n".join(parts)
+ 
+ 
+-def closing(calls_after):
++def closing(calls_after, variants):
++    spare = (f"Variants that can be tried out this time, on top of solve.py: {variants}. " if variants else
++             "There are no try-outs to spare for variants this time, so send none. ")
+     if calls_after:
+         return (f"\n\nNOW write the best complete solver you can, with notes and, if it would help, {PROBE}. "
+-                f"Sessions after this one: {calls_after}.")
+-    return (f"\n\nNOW write the final solver. This is the last session, so {PROBE} would not be run. "
++                f"{spare}Sessions after this one: {calls_after}.")
++    return (f"\n\nNOW write the final solver. This is the last session, so {PROBE} would not be run. {spare}"
++            "The best-scoring version of all sessions is kept. "
+             "Make sure of correctness, the time limit and the fallback.")
+ 
+ 
+@@ -361,12 +420,15 @@
+     return "\n".join(parts)
+ 
+ 
+-def describe_dropped(changed, report, score, scores, best_scores):
+-    better = [i for i, s in scores.items() if s > best_scores.get(i, 0) + 1e-9]
+-    worse = [i for i, s in scores.items() if s < best_scores.get(i, 0) - 1e-9]
+-    return (f"\n\nTHE LAST ATTEMPT at a better version scored {score:.3f} and was dropped; files you leave out stay as in "
+-            f"the best draft. Better than the best draft on: {json.dumps(better)}. Worse on: {json.dumps(worse)}. "
+-            f"First error: {clip(str(report['error']), 3000)}\nWhat it had changed:\n{clip(show(changed), SOURCE_CHARS)}")
++def describe_dropped(outcome, best, best_scores, room):
++    """What became of an attempt that did not become the best draft."""
++    better = [i for i, s in outcome.scores.items() if s > best_scores.get(i, 0) + 1e-9]
++    worse = [i for i, s in outcome.scores.items() if s < best_scores.get(i, 0) - 1e-9]
++    differs = {name: text for name, text in outcome.draft.items() if best.get(name) != text}
++    return (f"\n\nAN ATTEMPT of the last session (sent as {outcome.name}) scored {outcome.score:.3f} and was dropped; files "
++            f"you leave out stay as in the best draft. Better than the best draft on: {json.dumps(better)}. "
++            f"Worse on: {json.dumps(worse)}. First error: {clip(str(outcome.report['error']), 3000)}\n"
++            f"Its files that differ from the best draft:\n{clip(show(differs), room) or '(none)'}")
+ 
+ 
+ def clip(text, size):
+@@ -383,6 +445,12 @@
+ def parse_files(reply):
+     found = dict(re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)^" + END, reply.replace("\r\n", "\n"), flags=re.S | re.M))
+     return {name: unfence(text) for name, text in found.items()}
++
++
++def is_cut_off(reply):
++    """Whether the last file of the reply has no end."""
++    starts = [m.start() for m in re.finditer(r"^=== FILE: \S+ ===", reply, flags=re.M)]
++    return bool(starts) and not re.search("^" + END, reply[starts[-1]:], flags=re.M)
+ 
+ 
+ def unfence(text):

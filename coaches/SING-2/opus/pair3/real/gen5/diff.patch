@@ -1,0 +1,130 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -3,7 +3,8 @@
+ improve() builds a solver for a world. Each call sees the practice puzzles, the best draft, how it failed, how long it
+ ran, the scores of all attempts, the notes of earlier calls, and the output of a probe: a throwaway analysis script that
+ an earlier reply asked to run. A reply may also hold variants of solve.py; spare trials decide which one is kept.
+-A draft with full marks gets one review for cases that the practice puzzles do not show.
++A draft with full marks gets reviews, with probes, for cases that the practice puzzles do not show, until a review finds
++nothing to correct. When a session brings no progress, the next one is told to question the approach.
+ rewrite() writes the next improver: a draft, a dry run against a stand-in api, a review, a dry run again.
+ """
+ 
+@@ -74,7 +75,9 @@
+ import the solver's modules, for example to show where a rule and the given answers first disagree. It can also do what
+ the few scored attempts cannot: rebuild the scoring, check it against the scores in attempts.json, and use it to compare
+ many settings or approaches; or make up new puzzles, larger and odder ones too, and check the solver on them against a
+-slow but certain method. Catch exceptions around each part, so that one mistake does not lose the rest. Print compact,
++slow but certain method. Where the world has unknown rules or numbers, let it search a whole family of candidates by
++program rather than test one guess, and print the best few with their counts of agreement, ready to be copied into the
++solver. Catch exceptions around each part, so that one mistake does not lose the rest. Print compact,
+ labelled results, the most important first, and print them as they come, since a script that is stopped keeps only what
+ it has printed.
+ It comes on top of the solver: send your best solver in the same reply. While anything is uncertain and sessions remain,
+@@ -219,13 +222,14 @@
+     request = build_request(files, world, practice, shown)
+     best, best_score, best_scores = files, -1.0, {}
+     standing, note, probe_note, notes, history = "", "", "", [], []
++    stale = False  # whether the last scored session failed to beat the best draft
+     for turn in range(calls):
+         if api.calls_left <= 0 or api.trials_left < len(ids):
+             break
+         last = turn == calls - 1
+         review = best_score >= FULL  # the best draft has full marks: look for cases it has not met
+         extra = 0 if review else variants_allowed(api.trials_left // len(ids), calls - turn)
+-        ending = closing_review() if review else closing(calls - turn - 1, extra)
++        ending = closing_review(calls - turn - 1) if review else closing(calls - turn - 1, extra, stale)
+         reply = ask(api, request + standing + safely(show_history, history) + show_notes(notes) + note + probe_note
+                     + ending)
+         if not reply:
+@@ -238,7 +242,7 @@
+             notes.append(clip(text, NOTE_CHARS))
+         probe = changed.pop(PROBE, None)
+         if probe and not changed:
+-            note = f"\n\nTHE LAST REPLY held only {PROBE} and no solver."
++            note = "" if review else f"\n\nTHE LAST REPLY held only {PROBE} and no solver."
+             if not last:
+                 probe_note = safely(run_probe, probe, best, practice, history)
+             continue
+@@ -273,17 +277,16 @@
+             continue
+ 
+         top = max(outcomes, key=lambda o: o["score"])  # the first one, if several are equal
+-        if review:
+-            if top["score"] >= FULL:
+-                best = top["draft"]
+-            break
+-        if top["score"] > best_score:
++        # A review corrects weaknesses that practice does not show, so there it is enough to keep full marks.
++        if top["score"] > best_score or (review and top["score"] >= FULL):
++            stale = False
+             best, best_score, best_scores, note = top["draft"], top["score"], top["scores"], ""
+             standing = (safely(describe, best, top["report"], tried, best_score, shown)
+                         or f"\n\nTHE BEST DRAFT SO FAR scored {best_score:.3f} out of 1:\n{show(best)}")
+             if not last:
+                 standing += safely(measure_time, best, tried)
+         else:
++            stale = True
+             note = safely(describe_dropped, top["part"], top["report"], top["score"], top["scores"], best_scores)
+         note += safely(describe_variants, outcomes, top, problems)
+         if not last:
+@@ -460,21 +463,33 @@
+     return "\n".join(parts)
+ 
+ 
+-def closing(calls_after, extra):
++def closing(calls_after, extra, stale=False):
+     allowed = f" Variants of solve.py you may send: {extra}." if extra else " No variants this time."
++    push = ("\n\nTHE LAST SESSION BROUGHT NO PROGRESS. Do not send another small adjustment of the same idea. Take the "
++            "rules and beliefs in the notes as guesses, and work through two or three failed puzzles by hand from "
++            "scratch. Name at least two different explanations for the failures, such as a hidden rule, a misread part "
++            "of the puzzle, another aim of the scoring, or a search that is too weak, and pick the one the evidence "
++            "supports. " + ("Use the variants for truly different explanations or approaches." if extra else "")
++            if stale else "")
+     if calls_after:
+-        return (f"\n\nNOW write the best complete solver you can, with notes and, if it would help, {PROBE}."
++        return (f"{push}\n\nNOW write the best complete solver you can, with notes and, if it would help, {PROBE}."
+                 f"{allowed} Sessions after this one: {calls_after}.")
+-    return (f"\n\nNOW write the final solver. This is the last session, so {PROBE} would not be run.{allowed} "
++    return (f"{push}\n\nNOW write the final solver. This is the last session, so {PROBE} would not be run.{allowed} "
+             "Make sure of correctness, the time limit and the fallback.")
+ 
+ 
+-def closing_review():
++def closing_review(calls_after):
++    if calls_after:
++        probing = (f"No variants this time. Sessions after this one: {calls_after}. If a doubt remains that a test could "
++                   f"settle, send {PROBE}, alone or with corrected files: have it make up new puzzles, larger and odder "
++                   "than the practice ones, and check the solver on them for exceptions, time and wrong answers. ")
++    else:
++        probing = f"This is the last session: no variants, and {PROBE} would not be run. "
+     return ("\n\nNOW review the best draft. It has full marks on the practice puzzles, but new puzzles may hold cases "
+             "that these do not show. Look for rules that are only partly covered, special cases that merely fit the "
+             "practice puzzles, inputs that could raise an exception, and larger puzzles that could take more than 2 "
+-            f"seconds. This is the last session: no variants, and {PROBE} would not be run. Send corrected files only if "
+-            "you find a real weakness; they are kept if they still get full marks. Otherwise say so and send no files.")
++            f"seconds. {probing}Send corrected files only if you find a real weakness; they are kept if they still get "
++            "full marks. If nothing is left to correct or test, say so and send no files, which ends the work.")
+ 
+ 
+ def show_notes(notes):
+@@ -495,6 +510,8 @@
+     lines = [f"session {a['session']}, {a['label']}: {a['score']:.3f}" for a in history]
+     return ("\n\nALL ATTEMPTS SO FAR\n" + "\n".join(lines)
+             + f"\nTaking the best attempt for each puzzle would give {sum(reached.values()) / max(1, len(reached)):.3f}. "
++            "If that is well above the best single attempt, find out what each approach gets right and combine them, "
++            "for example by running several and keeping the answer that checks out best. "
+             "If scores have stopped rising, question the rules and the approach rather than adjusting details."
+             + "\nPuzzles without full marks in any attempt, with the best score reached: " + json.dumps(open_ones))
+ 
+@@ -603,7 +620,9 @@
+ 
+ 
+ def parse_files(reply):
+-    found = dict(re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)^" + END, reply.replace("\r\n", "\n"), flags=re.S | re.M))
++    """The files in a reply. The last one may lack its end line; if it was cut off, the checks and trials show it."""
++    found = dict(re.findall(r"^=== FILE: (\S+) ===[ \t]*\n(.*?)(?:^" + END + r"|\Z)", reply.replace("\r\n", "\n"),
++                            flags=re.S | re.M))
+     return {name: unfence(text) for name, text in found.items()}
+ 
+ 

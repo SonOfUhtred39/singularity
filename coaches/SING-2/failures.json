@@ -1,0 +1,52 @@
+[
+  {
+    "model": "astra",
+    "pair": 9,
+    "stage": "real/4-job/job.json",
+    "error": "Traceback (most recent call last):\n  File \"<string>\", line 60, in <module>\n    result = entry(*job[\"arguments\"], Api(job[\"calls\"], job[\"trials\"]))\n  File \"/tmp/system/improve.py\", line 889, in improve\n    request, base = prompt(world, practice, visible, files, candidates, turn, left,\n    ^^^^^^^^^^^^^\nValueError: too many values to unpack (expected 2)\n"
+  },
+  {
+    "model": "astra",
+    "pair": 9,
+    "stage": "real/exam-alchemy-gen4/job.json",
+    "error": "Traceback (most recent call last):\n  File \"<string>\", line 60, in <module>\n    result = entry(*job[\"arguments\"], Api(job[\"calls\"], job[\"trials\"]))\n  File \"/tmp/system/improve.py\", line 889, in improve\n    request, base = prompt(world, practice, visible, files, candidates, turn, left,\n    ^^^^^^^^^^^^^\nValueError: too many values to unpack (expected 2)\n"
+  },
+  {
+    "model": "astra",
+    "pair": 9,
+    "stage": "real/exam-cairns-gen4/job.json",
+    "error": "Traceback (most recent call last):\n  File \"<string>\", line 60, in <module>\n    result = entry(*job[\"arguments\"], Api(job[\"calls\"], job[\"trials\"]))\n  File \"/tmp/system/improve.py\", line 889, in improve\n    request, base = prompt(world, practice, visible, files, candidates, turn, left,\n    ^^^^^^^^^^^^^\nValueError: too many values to unpack (expected 2)\n"
+  },
+  {
+    "model": "astra",
+    "pair": 9,
+    "stage": "real/exam-ferries-gen4/job.json",
+    "error": "Traceback (most recent call last):\n  File \"<string>\", line 60, in <module>\n    result = entry(*job[\"arguments\"], Api(job[\"calls\"], job[\"trials\"]))\n  File \"/tmp/system/improve.py\", line 889, in improve\n    request, base = prompt(world, practice, visible, files, candidates, turn, left,\n    ^^^^^^^^^^^^^\nValueError: too many values to unpack (expected 2)\n"
+  },
+  {
+    "model": "astra",
+    "pair": 9,
+    "stage": "real/exam-hearth-gen4/job.json",
+    "error": "Traceback (most recent call last):\n  File \"<string>\", line 60, in <module>\n    result = entry(*job[\"arguments\"], Api(job[\"calls\"], job[\"trials\"]))\n  File \"/tmp/system/improve.py\", line 889, in improve\n    request, base = prompt(world, practice, visible, files, candidates, turn, left,\n    ^^^^^^^^^^^^^\nValueError: too many values to unpack (expected 2)\n"
+  },
+  {
+    "model": "astra",
+    "pair": 9,
+    "stage": "real/exam-prisms-gen4/job.json",
+    "error": "Traceback (most recent call last):\n  File \"<string>\", line 60, in <module>\n    result = entry(*job[\"arguments\"], Api(job[\"calls\"], job[\"trials\"]))\n  File \"/tmp/system/improve.py\", line 889, in improve\n    request, base = prompt(world, practice, visible, files, candidates, turn, left,\n    ^^^^^^^^^^^^^\nValueError: too many values to unpack (expected 2)\n"
+  },
+  {
+    "model": "astra",
+    "pair": 9,
+    "stage": "real/exam-stencils-gen4/job.json",
+    "error": "Traceback (most recent call last):\n  File \"<string>\", line 60, in <module>\n    result = entry(*job[\"arguments\"], Api(job[\"calls\"], job[\"trials\"]))\n  File \"/tmp/system/improve.py\", line 889, in improve\n    request, base = prompt(world, practice, visible, files, candidates, turn, left,\n    ^^^^^^^^^^^^^\nValueError: too many values to unpack (expected 2)\n"
+  },
+  {
+    "model": "astra",
+    "pair": 10,
+    "line": "real",
+    "gen": 5,
+    "stage": "rewrite",
+    "error": "it returned itself unchanged"
+  }
+]

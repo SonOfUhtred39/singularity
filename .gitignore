@@ -1,0 +1,5 @@
+# Answer keys, secret seeds and the sealed puzzle types. Publish only after the sealed exam is opened.
+vault/
+runs/
+__pycache__/
+*.pyc

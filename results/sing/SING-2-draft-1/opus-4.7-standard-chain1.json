@@ -1,0 +1,193 @@
+{
+ "benchmark": "SING-2-draft-1",
+ "model": "opus-4.7",
+ "effort": "medium",
+ "control": null,
+ "size": "standard",
+ "reading": "too close to 0 points: needs an easier exam",
+ "ratings": [
+  292,
+  392,
+  228
+ ],
+ "gain": {
+  "value": -64,
+  "range": [
+   -249,
+   121
+  ]
+ },
+ "trend": {
+  "value": null,
+  "range": null
+ },
+ "points": [
+  8.1,
+  11.8,
+  6.1
+ ],
+ "whole_gain": {
+  "gain": -2.0,
+  "range": [
+   -9.0,
+   5.0
+  ],
+  "p": 0.9375
+ },
+ "steps": [
+  {
+   "gain": 3.6,
+   "range": [
+    -9.0,
+    16.3
+   ],
+   "p": 0.5938
+  },
+  {
+   "gain": -5.6,
+   "range": [
+    -15.6,
+    4.3
+   ],
+   "p": 0.2812
+  }
+ ],
+ "growth_factor": {
+  "index": null,
+  "range": null,
+  "reading": "the first gain could be luck: needs a larger run"
+ },
+ "broke_off": null,
+ "exam": [
+  {
+   "alchemy": [
+    0.06944444444444443,
+    0.0
+   ],
+   "prisms": [
+    0.02222222222222222,
+    0.2361111111111111
+   ],
+   "routes": [
+    0.07777777777777777,
+    0.08333333333333333
+   ]
+  },
+  {
+   "alchemy": [
+    0.08888888888888888,
+    0.075
+   ],
+   "prisms": [
+    0.3055555555555555,
+    0.058333333333333334
+   ],
+   "routes": [
+    0.15,
+    0.027777777777777776
+   ]
+  },
+  {
+   "alchemy": [
+    0.07777777777777777,
+    0.0
+   ],
+   "prisms": [
+    0.01944444444444444,
+    0.047222222222222214
+   ],
+   "routes": [
+    0.13055555555555556,
+    0.09166666666666666
+   ]
+  }
+ ],
+ "tiers": [
+  {
+   "alchemy": [
+    8,
+    4,
+    1,
+    3,
+    1
+   ],
+   "prisms": [
+    23,
+    19,
+    10,
+    10,
+    3
+   ],
+   "routes": [
+    21,
+    9,
+    5,
+    4,
+    1
+   ]
+  },
+  {
+   "alchemy": [
+    15,
+    11,
+    8,
+    5,
+    3
+   ],
+   "prisms": [
+    33,
+    22,
+    18,
+    10,
+    8
+   ],
+   "routes": [
+    13,
+    13,
+    12,
+    3,
+    2
+   ]
+  },
+  {
+   "alchemy": [
+    10,
+    3,
+    1,
+    3,
+    2
+   ],
+   "prisms": [
+    5,
+    1,
+    3,
+    4,
+    3
+   ],
+   "routes": [
+    27,
+    15,
+    6,
+    3,
+    4
+   ]
+  }
+ ],
+ "output_tokens_per_job": [
+  49792,
+  38816,
+  40513
+ ],
+ "calls": 84,
+ "failed_calls": 0,
+ "output_tokens": 857770,
+ "list_price_usd": 43.95,
+ "hours_this_run": 0.0,
+ "sha256_of_question_seed": "945459e1a56fdcf1ee21338432f4c70de20706ca37b3b0d570b917d66e2e81db",
+ "sha256_of_private_worlds": {
+  "alchemy.py": "1d9c32ea74d54b503c594a076c02780616a477f19552f4b36c765209e8613f3e",
+  "prisms.py": "c0224998ac06cebad3d74074e39285377d2ac10a0865bbe4031b8933dbbe884b",
+  "routes.py": "d31591411a62e6672735f5f7104c3589ef96d192e6664f0c8102b1512963b697"
+ },
+ "finished": "2026-12-26"
+}

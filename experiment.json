@@ -1,0 +1,11 @@
+{
+  "solver": "haiku",
+  "effort": "medium",
+  "generations": 3,
+  "questions": {"practice": 60, "selection": 100, "transfer": 100, "sealed": 60, "hard": 60},
+  "levels": [1, 2, 3],
+  "hard_levels": [4, 5, 6],
+  "comparison_repeats": 2,
+  "backtest": {"solver": "terra", "solver_effort": "high"},
+  "parallel_calls": 10
+}

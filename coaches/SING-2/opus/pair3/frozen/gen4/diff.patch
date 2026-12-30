@@ -1,0 +1,285 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -2,7 +2,8 @@
+ 
+ improve() builds a solver for a world. Each call sees the practice puzzles, the best draft, how it failed, the
+ notes of earlier calls, and the output of a probe: a throwaway analysis script that an earlier reply asked to run.
+-A probe may leave tuned.py, fitted constants or tables that later drafts can import.
++A probe may leave tuned.py, fitted constants or tables. A draft that imports it is tried out again with it at once,
++and later drafts can import it too.
+ A reply may also hold variants of solve.py; spare try-outs decide between them.
+ rewrite() writes the next improver: a draft, a dry run against a stand-in api, a review, a dry run again.
+ """
+@@ -28,7 +29,8 @@
+ TIMED_PUZZLES = 10  # run locally to measure the processor time of a new best draft
+ TIMER_SECONDS = 40
+ LOCAL_SECONDS = 500  # for all probes and timings of one job together; the improver gets 10 minutes
+-MAX_VARIANTS = 2  # per reply, on top of solve.py
++MAX_VARIANTS = 3  # per reply, on top of solve.py
++RUNS_PER_CALL = 2  # with many practice puzzles, try out on few enough to afford this many runs per call
+ DRY_RUN_SECONDS = 120
+ REWRITE_CALLS = 3  # at most, if the budget allows
+ MEMORY_BYTES = 900 * 1024 * 1024  # per started process
+@@ -87,8 +89,11 @@
+ sample or use both cores. The probe comes on top of the solver: send your best solver in the same reply.
+ If the world calls for fitted constants, weights or small tables, the probe may fit them and write them to {TUNED} in
+ its directory, as valid Python of at most {TUNED_BYTES} bytes. That file is then added to the drafts of the later
+-sessions, which can import it. Fit general parameters only, few compared to the evidence, and print how well they do
+-on puzzles left out of the fit. Never write practice answers into it.
++sessions, which can import it. A draft you send in the same reply can use it too: import it inside a try, with
++default values if it is missing. That draft is then tried out a second time with the new {TUNED}, if try-outs are
++left, and the better version is kept. Write {TUNED} early and again whenever the fit improves, in case the probe is
++stopped. Fit general parameters only, few compared to the evidence, and print how well they do on puzzles left out
++of the fit. Never write practice answers into it.
+ 
+ Every session is fresh. Before the files, write brief notes for the next one: rules established and their evidence,
+ open questions, ideas not yet tried.
+@@ -135,8 +140,10 @@
+ END = "=" * 3 + " END " + "=" * 3
+ SOURCE = "def solve(puzzle):\n    return puzzle + 1  # better\n"
+ SOLVER = "Notes.\n=== FILE: solve.py ===\n" + SOURCE + END + "\n"
+-GOOD = (SOLVER + "=== FILE: variant_1.py ===\ndef solve(puzzle):\n    return None\n" + END + "\n"
+-        + "=== FILE: probe.py ===\nopen('tuned.py', 'w').write('X = 1')\nprint('probe ran')\n" + END + "\n")
++PROBE = "=== FILE: probe.py ===\nopen('tuned.py', 'w').write('X = 1')\nprint('probe ran')\n" + END + "\n"
++GOOD = SOLVER + "=== FILE: variant_1.py ===\ndef solve(puzzle):\n    return None\n" + END + "\n" + PROBE
++TUNING = ("Notes.\n=== FILE: solve.py ===\ntry:\n    from tuned import X\nexcept ImportError:\n    X = 1\n" + SOURCE
++          + END + "\n" + PROBE)
+ VARIANT = SOLVER.replace("solve.py", "variant_1.py") + "=== FILE: shared.py ===\nX = 1\n" + END + "\n"
+ CUT_OFF = "Notes.\n=== FILE: solve.py ===\ndef solve(puzzle):\n    return"
+ # Must stay a useless improver: a working one would start dry runs without end.
+@@ -162,13 +169,14 @@
+         self.trials_left -= len(ids)
+         assert self.trials_left >= 0, "more try-outs than the budget allows"
+         good = "better" in files["solve.py"]
+-        return {"results": [{"id": i, "submitted": 1 if good else None, "score": 0.5 if good else 0.0} for i in ids],
++        score = (0.6 if "tuned.py" in files else 0.5) if good else 0.0
++        return {"results": [{"id": i, "submitted": 1 if good else None, "score": score} for i in ids],
+                 "error": None if good else "ValueError: toy", "log": ""}
+ 
+ 
+ start = {"solve.py": "def solve(puzzle):\n    return None\n"}
+-for size, cases in ((40, ([SOLVER], [GOOD], [None], ["nothing useful", GOOD], [CUT_OFF, GOOD], [VARIANT])),
+-                    (150, ([SOLVER], [GOOD], [None], ["nothing useful", GOOD]))):
++for size, cases in ((40, ([SOLVER], [GOOD], [TUNING], [None], ["nothing useful", GOOD], [CUT_OFF, GOOD], [VARIANT])),
++                    (150, ([SOLVER], [GOOD], [None], ["nothing useful", TUNING]))):
+     practice = [{"id": f"p{n}", "puzzle": n, "answer": n + 1} for n in range(size)]
+     for replies in cases:
+         out = improve.improve(dict(start), "Add one.", practice, Api(replies))
+@@ -227,7 +235,7 @@
+     calls = api.calls_left
+     if not practice or calls < 1:
+         return files
+-    tried = practice[:max(1, api.trials_left // calls)]
++    tried = choose_tried(practice, api.trials_left, calls)
+     shown = choose_shown(practice)
+     job = SimpleNamespace(
+         practice=practice, tried=tried, ids=[p["id"] for p in tried], shown=shown,
+@@ -247,8 +255,9 @@
+ 
+ def take_turn(job, api, calls_after):
+     """One session: ask, try out what came back, prepare what the next session will see."""
+-    # An even share of the try-outs left, so that the later sessions can compare variants too.
+-    runs = max(1, api.trials_left // len(job.ids) // (calls_after + 1))
++    # A share of the try-outs left, rounded up; it always leaves at least one run for each later session.
++    affordable = api.trials_left // len(job.ids)
++    runs = max(1, min(-(-affordable // (calls_after + 1)), affordable - calls_after))
+     reply = api.ask(job.request + job.standing + show_notes(job.notes) + job.note + job.probe_note
+                     + closing(calls_after, min(MAX_VARIANTS, runs - 1)))
+     if not reply:
+@@ -258,6 +267,8 @@
+     if text:
+         job.notes.append(clip(text, NOTE_CHARS))
+     probe = changed.pop(PROBE, None)
++    if probe and runs > 1 and TUNED in probe and uses_tuned(changed):
++        runs -= 1  # kept for trying out the draft again with the new tuned.py
+     variants = {name: changed.pop(name) for name in sorted(changed) if re.fullmatch(r"variant_\w*\.py", name)}
+     # Shared files that came with variants only are no attempt of their own.
+     attempts = [("solve.py", changed)] if "solve.py" in changed or (changed and not variants) else []
+@@ -283,45 +294,83 @@
+             problems.append(f"\n\n{name} of the last reply was not tried out, for lack of try-outs.")
+             continue
+         try:
+-            report = api.try_out(draft, job.ids)
+-            scores = {r["id"]: r["score"] or 0 for r in report["results"]}
++            outcomes.append(try_draft(job, api, name, draft))
+         except Exception as exc:
+             problems.append(f"\n\nTHE LAST REPLY, with {name} as solve.py, could not be tried out: {exc!r}")
+-            continue
+-        score = sum(scores.values()) / len(job.ids)
+-        outcomes.append(SimpleNamespace(name=name, draft=draft, report=report, scores=scores, score=score))
+-
+-    probe_files, probe_results = job.best, job.best_results
++
++    probe_files, probe_results, probe_score = job.best, job.best_results, job.best_score
+     if outcomes:
+         winner = max(outcomes, key=lambda o: o.score)
+-        probe_files, probe_results = winner.draft, winner.report["results"]
++        probe_files, probe_results, probe_score = winner.draft, winner.report["results"], winner.score
+         losers = outcomes
+         if winner.score > job.best_score:
+-            job.best, job.best_score, job.best_scores = winner.draft, winner.score, winner.scores
+-            job.best_results = winner.report["results"]
++            adopt(job, winner, calls_after)
+             losers = [o for o in outcomes if o is not winner]
+             if winner.name != "solve.py":
+                 problems.append(f"\n\nThe best draft was sent as {winner.name} and is solve.py now.")
+-            job.standing = describe(winner.draft, winner.report, job.tried, winner.score, job.shown)
+-            if calls_after and winner.score < 0.9999 and job.seconds_left >= TIMER_SECONDS:
+-                began = time.monotonic()
+-                job.standing += measure_time(winner.draft, job.tried)
+-                job.seconds_left -= time.monotonic() - began
+         for o in losers:
+             problems.append(describe_dropped(o, job.best, job.best_scores, SOURCE_CHARS // len(losers)))
+     job.note = "".join(problems)
+-    if calls_after and job.best_score < 0.9999:
+-        if probe and job.seconds_left >= 10:
+-            began = time.monotonic()
+-            job.probe_note, tuned = run_probe(probe, probe_files, job.practice, probe_results,
+-                                              min(PROBE_SECONDS, int(job.seconds_left)))
+-            job.seconds_left -= time.monotonic() - began
+-            if tuned:
+-                job.tuned = {TUNED: tuned}
+-        elif probe:
+-            job.probe_note = "\n\nTHE LAST PROBE was not run: the time for probes is used up, so send no more."
+-        elif outcomes:
++    if job.best_score >= 0.9999:
++        return
++    if not probe:
++        if outcomes:
+             job.probe_note = ""
++    elif not calls_after and not uses_tuned(probe_files):
++        pass  # nobody would read what it prints, and no draft would use what it fits
++    elif job.seconds_left < 10:
++        job.probe_note = "\n\nTHE LAST PROBE was not run: the time for probes is used up, so send no more."
++    else:
++        began = time.monotonic()
++        job.probe_note, tuned = run_probe(probe, probe_files, job.practice, probe_results,
++                                          min(PROBE_SECONDS, int(job.seconds_left)))
++        job.seconds_left -= time.monotonic() - began
++        if tuned:
++            use_tuned(job, api, tuned, probe_files, probe_score, calls_after)
++
++
++def use_tuned(job, api, tuned, files, score_before, calls_after):
++    """Offers a new tuned.py to later drafts, after trying it with the probed draft if that imports it."""
++    offer = f"\n{TUNED} will be among the files of the drafts you send now, so they can import it."
++    if not uses_tuned(files) or api.trials_left < len(job.ids) * (calls_after + 1):
++        job.tuned = {TUNED: tuned}
++        job.probe_note += offer + " No draft has been scored with this version of it yet."
++        return
++    outcome = try_draft(job, api, "solve.py", {**files, TUNED: tuned})
++    job.probe_note += (f"\nThe probed draft was tried out again with the new {TUNED}: it scored {outcome.score:.3f}, "
++                       f"and {score_before:.3f} before.")
++    if outcome.score < score_before:
++        job.probe_note += f" So the new {TUNED} was dropped. First error: {clip(str(outcome.report['error']), 2000)}"
++        return
++    job.tuned = {TUNED: tuned}
++    job.probe_note += offer
++    if outcome.score > job.best_score:
++        adopt(job, outcome, calls_after)
++        job.probe_note += " That version is the best draft now."
++
++
++def uses_tuned(files):
++    """Whether any solver file imports the module tuned. The mere word, as in a comment, does not count."""
++    pattern = r"\b(?:from|import)\s+tuned\b|['\"]tuned['\"]"
++    return any(re.search(pattern, text) for name, text in files.items() if name != TUNED)
++
++
++def try_draft(job, api, name, draft):
++    report = api.try_out(draft, job.ids)
++    scores = {r["id"]: r["score"] or 0 for r in report["results"]}
++    return SimpleNamespace(name=name, draft=draft, report=report, scores=scores,
++                           score=sum(scores.values()) / len(job.ids))
++
++
++def adopt(job, outcome, calls_after):
++    """Makes an attempt the best draft and describes it for the next session."""
++    job.best, job.best_score, job.best_scores = outcome.draft, outcome.score, outcome.scores
++    job.best_results = outcome.report["results"]
++    job.standing = describe(outcome.draft, outcome.report, job.tried, outcome.score, job.shown)
++    if calls_after and outcome.score < 0.9999 and job.seconds_left >= TIMER_SECONDS:
++        began = time.monotonic()
++        job.standing += measure_time(outcome.draft, job.tried)
++        job.seconds_left -= time.monotonic() - began
+ 
+ 
+ def rewrite(files, record, api):
+@@ -334,6 +383,9 @@
+         if not reply:
+             continue
+         changed = parse_files(reply)
++        cut_off = is_cut_off(reply)
++        if good and not changed and not cut_off:
++            break  # the review found nothing to change
+         merged = {**files, **current, **changed}
+         problem = check(changed, "improve") or check(merged, "improve")
+         if problem is None:
+@@ -342,6 +394,8 @@
+             if problem is None:
+                 good = merged
+         if problem:
++            if cut_off:
++                problem += "\nThe reply ended in the middle of a file, which was lost. Think and write more briefly."
+             feedback = (f"\n\nYOUR LAST REPLY failed: {problem}\nThe files it left:\n{show({**current, **changed})}\n"
+                         "Write the corrected version.")
+         else:
+@@ -378,8 +432,7 @@
+         problem = f"it is larger than {TUNED_BYTES} bytes"
+     if problem:
+         return f"{note}\nThe {TUNED} it wrote was not kept: {problem}", None
+-    return (f"{note}\nIt wrote {TUNED}, which will be among the files of the drafts you send now, so they can import "
+-            f"it. The best draft above was scored without this version of it. It holds:\n{clip(tuned, 4000)}"), tuned
++    return f"{note}\nIt wrote {TUNED}, which holds:\n{clip(tuned, 4000)}", tuned
+ 
+ 
+ def measure_time(files, tried):
+@@ -438,6 +491,16 @@
+         return "", f"could not be run ({exc!r})"
+ 
+ 
++def choose_tried(practice, trials, calls):
++    """The puzzles for try-outs: all if there are few, otherwise the last ones, which include some never printed."""
++    if len(practice) * calls * RUNS_PER_CALL <= trials:
++        return practice
++    # Few puzzles make the score too noisy to choose by, so go below 40 only if the budget demands it.
++    count = max(1, min(len(practice), trials // calls, max(40, trials // (calls * RUNS_PER_CALL))))
++    start = (len(practice) - count) // 5 * 5  # the levels take turns, so start with the easiest
++    return practice[start:start + count]
++
++
+ def choose_shown(practice):
+     """The puzzles to print. The last fifth stays back, so that a draft that only fits what it saw is noticed."""
+     count = len(practice) - len(practice) // 5 if len(practice) >= 20 else len(practice)
+@@ -459,13 +522,17 @@
+ 
+ 
+ def closing(calls_after, variants):
+-    spare = (f"Variants that can be tried out this time, on top of solve.py: {variants}. " if variants else
++    spare = (f"Variants that can be tried out this time, on top of solve.py: {variants}, or one fewer if you send a "
++             f"draft that imports {TUNED} with a {PROBE} that writes it. " if variants else
+              "There are no try-outs to spare for variants this time, so send none. ")
+     if calls_after:
+         return (f"\n\nNOW write the best complete solver you can, with notes and, if anything is still uncertain or "
+                 f"could be tuned, {PROBE}. {spare}Sessions after this one: {calls_after}.")
+-    return (f"\n\nNOW write the final solver. This is the last session, so {PROBE} would not be run. {spare}"
+-            "The best-scoring version of all sessions is kept. "
++    last_probe = (f"Nobody will read what {PROBE} prints, so send one only to fit constants: if it writes {TUNED} and "
++                  "your solver imports that, the solver is tried out again with it. " if variants else
++                  f"Send no {PROBE}. ")
++    return (f"\n\nNOW write the final solver. This is the last session. {last_probe}{spare}"
++            "The best-scoring version of all sessions is kept, so a bold improvement that fails costs nothing. "
+             "Make sure of correctness, the time limit and the fallback.")
+ 
+ 
+@@ -492,6 +559,10 @@
+     parts.append("Score per puzzle: " + json.dumps({p["id"]: round(s, 3) for p, s in zip(tried, points)}))
+     levels = [points[n::5] for n in range(5)]
+     parts.append("Mean per level, easiest first: " + ", ".join(f"{sum(s) / len(s):.2f}" for s in levels if s))
++    missing = [p["id"] for p in tried if (results.get(p["id"]) or {}).get("submitted") is None]
++    if missing:
++        parts.append("No answer (null) on these puzzles, which can mean a crash, the time limit or a returned None: "
++                     + json.dumps(missing))
+     shown_ids = {p["id"] for p in shown}
+     unseen = [s for p, s in zip(tried, points) if p["id"] not in shown_ids]
+     if unseen and len(unseen) < len(points):

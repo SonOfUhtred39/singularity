@@ -1,0 +1,234 @@
+--- gen2/improve.py
++++ gen3/improve.py
+@@ -2,6 +2,7 @@
+ 
+ improve() builds a solver for a world. Each call sees the practice puzzles, the best draft, how it failed, the
+ notes of earlier calls, and the output of a probe: a throwaway analysis script that an earlier reply asked to run.
++A probe may leave tuned.py, fitted constants or tables that later drafts can import.
+ A reply may also hold variants of solve.py; spare try-outs decide between them.
+ rewrite() writes the next improver: a draft, a dry run against a stand-in api, a review, a dry run again.
+ """
+@@ -13,6 +14,7 @@
+ import subprocess
+ import sys
+ import tempfile
++import time
+ import traceback
+ from types import SimpleNamespace
+ 
+@@ -23,12 +25,17 @@
+ NOTE_CHARS = 5000
+ PROBE_CHARS = 14000
+ PROBE_SECONDS = 120
++TIMED_PUZZLES = 10  # run locally to measure the processor time of a new best draft
++TIMER_SECONDS = 40
++LOCAL_SECONDS = 500  # for all probes and timings of one job together; the improver gets 10 minutes
+ MAX_VARIANTS = 2  # per reply, on top of solve.py
+ DRY_RUN_SECONDS = 120
+ REWRITE_CALLS = 3  # at most, if the budget allows
+ MEMORY_BYTES = 900 * 1024 * 1024  # per started process
+ OUTPUT_BYTES = 20 * 1024 * 1024
+ PROBE = "probe.py"
++TUNED = "tuned.py"
++TUNED_BYTES = 30000
+ END = "=" * 3 + " END " + "=" * 3  # spelled out nowhere, so this file can be sent and parsed like any other
+ 
+ FORM = f"""\
+@@ -71,9 +78,17 @@
+ {PROBE_SECONDS} seconds, in a directory with the solver's files (the best variant as solve.py), practice.json (a list of
+ {{"id", "puzzle", "answer"}} with all practice puzzles) and results.json (a list of {{"id", "submitted", "score"}} from
+ trying out those solver files, possibly empty). It has 2 processor cores. The end of this request in the next session
+-shows what it printed. Use it to settle what you cannot settle by reading: test competing rules on all the puzzles,
+-find counterexamples, compare settings, measure time. Print compact, labelled results, the most important first,
+-and print as you go, in case it is stopped. It comes on top of the solver: send your best solver in the same reply.
++shows what it printed. Use it to settle what you cannot settle by reading:
++- test every rule you rely on, and each plausible alternative, on all the puzzles, and print the counterexamples;
++- rebuild the scoring from results.json, and compare the quality of the draft's answers with the practice answers;
++- compare algorithms and settings, and measure time.
++Print compact, labelled results, the most important first, and print as you go, in case it is stopped. Clocks show
++ordinary time there. A solver that searches until its time is up takes that long on every puzzle, so run it on a
++sample or use both cores. The probe comes on top of the solver: send your best solver in the same reply.
++If the world calls for fitted constants, weights or small tables, the probe may fit them and write them to {TUNED} in
++its directory, as valid Python of at most {TUNED_BYTES} bytes. That file is then added to the drafts of the later
++sessions, which can import it. Fit general parameters only, few compared to the evidence, and print how well they do
++on puzzles left out of the fit. Never write practice answers into it.
+ 
+ Every session is fresh. Before the files, write brief notes for the next one: rules established and their evidence,
+ open questions, ideas not yet tried.
+@@ -121,7 +136,7 @@
+ SOURCE = "def solve(puzzle):\n    return puzzle + 1  # better\n"
+ SOLVER = "Notes.\n=== FILE: solve.py ===\n" + SOURCE + END + "\n"
+ GOOD = (SOLVER + "=== FILE: variant_1.py ===\ndef solve(puzzle):\n    return None\n" + END + "\n"
+-        + "=== FILE: probe.py ===\nprint('probe ran')\n" + END + "\n")
++        + "=== FILE: probe.py ===\nopen('tuned.py', 'w').write('X = 1')\nprint('probe ran')\n" + END + "\n")
+ VARIANT = SOLVER.replace("solve.py", "variant_1.py") + "=== FILE: shared.py ===\nX = 1\n" + END + "\n"
+ CUT_OFF = "Notes.\n=== FILE: solve.py ===\ndef solve(puzzle):\n    return"
+ # Must stay a useless improver: a working one would start dry runs without end.
+@@ -169,6 +184,44 @@
+ print("DRY RUN PASSED")
+ '''
+ 
++# Measures the processor time of a solver on the puzzles in timed.json, two at a time.
++TIMER = r'''
++import json
++import subprocess
++import sys
++from concurrent.futures import ThreadPoolExecutor
++
++CHILD = """
++import json, resource, sys, time
++resource.setrlimit(resource.RLIMIT_CPU, (3, 3))
++puzzle = json.load(sys.stdin)
++from solve import solve
++solve(puzzle)
++print()
++print(f"{time.process_time():.2f} s")
++"""
++
++
++def measure(item):
++    try:
++        done = subprocess.run([sys.executable, "-c", CHILD], input=json.dumps(item["puzzle"]), text=True,
++                              capture_output=True, timeout=10)
++    except subprocess.TimeoutExpired:
++        return f"{item['id']}: no answer after 10 s of waiting"
++    if done.returncode == 0:
++        return f"{item['id']}: {done.stdout.strip().splitlines()[-1]}"
++    if done.returncode < 0:
++        return f"{item['id']}: stopped, more than 3 s"
++    return f"{item['id']}: failed, {(done.stderr.strip().splitlines() or ['?'])[-1][:300]}"
++
++
++with open("timed.json", encoding="utf-8") as f:
++    items = json.load(f)
++with ThreadPoolExecutor(2) as pool:
++    for line in pool.map(measure, items):
++        print(line)
++'''
++
+ 
+ def improve(files, world, practice, api):
+     calls = api.calls_left
+@@ -179,8 +232,8 @@
+     job = SimpleNamespace(
+         practice=practice, tried=tried, ids=[p["id"] for p in tried], shown=shown,
+         request=build_request(files, world, practice, shown),
+-        best=files, best_score=-1.0, best_scores={}, best_results=[],
+-        standing="", note="", probe_note="", notes=[])
++        best=files, best_score=-1.0, best_scores={}, best_results=[], tuned={},
++        standing="", note="", probe_note="", notes=[], seconds_left=float(LOCAL_SECONDS))
+     for turn in range(calls):
+         if api.calls_left <= 0 or api.trials_left < len(job.ids) or job.best_score >= 0.9999:
+             break
+@@ -218,7 +271,7 @@
+         problems.append(f"\n\nTHE LAST REPLY held only {PROBE} and no solver." if probe else
+                         "\n\nTHE LAST REPLY was unusable: no complete files found in the required form")
+     for name, change in attempts:
+-        draft = {**job.best, **change}
++        draft = {**job.best, **job.tuned, **change}
+         problem = check(change) or check(draft)
+         if problem is None and "solve.py" not in draft:
+             problem = "solve.py is missing"
+@@ -250,12 +303,23 @@
+             if winner.name != "solve.py":
+                 problems.append(f"\n\nThe best draft was sent as {winner.name} and is solve.py now.")
+             job.standing = describe(winner.draft, winner.report, job.tried, winner.score, job.shown)
++            if calls_after and winner.score < 0.9999 and job.seconds_left >= TIMER_SECONDS:
++                began = time.monotonic()
++                job.standing += measure_time(winner.draft, job.tried)
++                job.seconds_left -= time.monotonic() - began
+         for o in losers:
+             problems.append(describe_dropped(o, job.best, job.best_scores, SOURCE_CHARS // len(losers)))
+     job.note = "".join(problems)
+     if calls_after and job.best_score < 0.9999:
+-        if probe:
+-            job.probe_note = run_probe(probe, probe_files, job.practice, probe_results)
++        if probe and job.seconds_left >= 10:
++            began = time.monotonic()
++            job.probe_note, tuned = run_probe(probe, probe_files, job.practice, probe_results,
++                                              min(PROBE_SECONDS, int(job.seconds_left)))
++            job.seconds_left -= time.monotonic() - began
++            if tuned:
++                job.tuned = {TUNED: tuned}
++        elif probe:
++            job.probe_note = "\n\nTHE LAST PROBE was not run: the time for probes is used up, so send no more."
+         elif outcomes:
+             job.probe_note = ""
+ 
+@@ -296,14 +360,36 @@
+     return f"the dry run on a toy job {status}, but must pass without a traceback. It printed:\n{clip(output, 5000)}"
+ 
+ 
+-def run_probe(source, files, practice, results):
++def run_probe(source, files, practice, results, seconds):
++    """Returns the note for the next session, and the text of a new usable tuned.py or None."""
+     problem = check({PROBE: source})
+     if problem:
+-        return f"\n\nTHE LAST PROBE was not run: {problem}"
++        return f"\n\nTHE LAST PROBE was not run: {problem}", None
+     extra = {"practice.json": json.dumps(practice), "results.json": json.dumps(results, default=str)}
+-    output, status = run_script(source, PROBE, files, extra, PROBE_SECONDS)
+-    return (f"\n\nTHE LAST PROBE, run with the files of the last usable attempt:\n{clip(source, PROBE_CHARS)}\n"
++    kept = {TUNED: None}
++    output, status = run_script(source, PROBE, files, extra, seconds, kept)
++    note = (f"\n\nTHE LAST PROBE, run with the files of the last usable attempt:\n{clip(source, PROBE_CHARS)}\n"
+             f"It {status} and printed:\n{clip(output, PROBE_CHARS) or '(nothing)'}")
++    tuned = kept[TUNED]
++    if not tuned or tuned == files.get(TUNED):
++        return note, None
++    problem = check({TUNED: tuned}) or check({**files, TUNED: tuned})
++    if problem is None and len(tuned.encode("utf-8", "replace")) > TUNED_BYTES:
++        problem = f"it is larger than {TUNED_BYTES} bytes"
++    if problem:
++        return f"{note}\nThe {TUNED} it wrote was not kept: {problem}", None
++    return (f"{note}\nIt wrote {TUNED}, which will be among the files of the drafts you send now, so they can import "
++            f"it. The best draft above was scored without this version of it. It holds:\n{clip(tuned, 4000)}"), tuned
++
++
++def measure_time(files, tried):
++    """How much processor time a draft takes on a few puzzles of all levels."""
++    timed = [{"id": p["id"], "puzzle": p["puzzle"]} for p in tried[-TIMED_PUZZLES:]]
++    output, status = run_script(TIMER, "timer_script.py", files, {"timed.json": json.dumps(timed)}, TIMER_SECONDS)
++    if not output.strip():
++        return ""
++    return ("\nProcessor time of this draft on some puzzles, start of Python included, measured on another machine "
++            f"than the try-outs (limit: 2 s):\n{clip(output.strip(), 4000)}")
+ 
+ 
+ def set_limits():
+@@ -316,8 +402,10 @@
+         pass
+ 
+ 
+-def run_script(source, name, files, extra, seconds):
+-    """Runs a script in its own directory next to the files. Returns its output and how it ended."""
++def run_script(source, name, files, extra, seconds, kept=None):
++    """Runs a script in its own directory next to the files. Returns its output and how it ended.
++
++    The files named in kept are read back from the directory afterwards, as far as they exist."""
+     try:
+         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+             for file_name, text in {**files, **extra, name: source}.items():
+@@ -339,6 +427,11 @@
+                     except OSError:
+                         pass
+                     process.wait()
++            for file_name in list(kept or ()):
++                path = os.path.join(folder, file_name)
++                if os.path.isfile(path):
++                    with open(path, "rb") as f:
++                        kept[file_name] = f.read(OUTPUT_BYTES).decode("utf-8", "replace")
+             with open(log, "rb") as f:
+                 return f.read(OUTPUT_BYTES).decode("utf-8", "replace"), status
+     except Exception as exc:
+@@ -369,8 +462,8 @@
+     spare = (f"Variants that can be tried out this time, on top of solve.py: {variants}. " if variants else
+              "There are no try-outs to spare for variants this time, so send none. ")
+     if calls_after:
+-        return (f"\n\nNOW write the best complete solver you can, with notes and, if it would help, {PROBE}. "
+-                f"{spare}Sessions after this one: {calls_after}.")
++        return (f"\n\nNOW write the best complete solver you can, with notes and, if anything is still uncertain or "
++                f"could be tuned, {PROBE}. {spare}Sessions after this one: {calls_after}.")
+     return (f"\n\nNOW write the final solver. This is the last session, so {PROBE} would not be run. {spare}"
+             "The best-scoring version of all sessions is kept. "
+             "Make sure of correctness, the time limit and the fallback.")

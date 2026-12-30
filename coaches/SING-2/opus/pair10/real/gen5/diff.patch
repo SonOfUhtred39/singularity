@@ -1,0 +1,212 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -1,11 +1,12 @@
+ """An improver of programs.
+ 
+ improve() builds a solver for a world: two independent drafts side by side, then refinements of the best one. Every
+-request carries the evidence so far: scores by level, failures, notes of earlier sessions, what a local run of the
+-draft showed for each puzzle (time, crash, printed diagnostics), and the output of an optional probe.py, a script the
+-model may send along to test its ideas on all practice puzzles. A reply may also name switches: other values for
+-constants in solve.py. Spare try-outs go into scoring them, and the settings that earn more are kept. Settings that had
+-to wait are tried on the best draft at the end, if try-outs are left.
++request carries the evidence so far: scores by level, failures, how the scoring treated answers that differ from the
++examples, notes of earlier sessions, what a local run of the draft showed for each puzzle (time, crash, printed
++diagnostics), and the output of an optional probe.py, a script the model may send along to test its ideas on all
++practice puzzles and on all answers scored so far. A reply may also name switches: other values for constants in
++solve.py. Spare try-outs go into scoring them, and the settings that earn more are kept. Settings that had to wait are
++tried on the best draft at the end, if try-outs are left.
+ rewrite() writes the next improver, and runs each candidate against a fake api before trusting it.
+ """
+ 
+@@ -19,6 +20,7 @@
+ import sys
+ import tempfile
+ import time
++from collections import Counter
+ from concurrent.futures import ThreadPoolExecutor
+ 
+ try:
+@@ -38,7 +40,8 @@
+ SWITCHES = "switches.json"
+ MOST_SWITCHES = 6  # settings tried for one reply, if the try-outs allow it
+ RUNNER = "run_one_puzzle.py"
+-LOCAL_SECONDS = 60  # for one local run over the practice puzzles; at most three of them and three probes are made
++LOCAL_SECONDS = 60  # for one local run over the practice puzzles
++LOCAL_TOTAL = 400  # no local run or probe starts after this many seconds of them, to stay within the 10 minutes
+ PRINTED_CHARS = 500  # what solve() printed on one puzzle
+ SCRIPT_MEMORY = 700 * 1024 * 1024  # a script that takes more must not bring down the improver
+ SCRIPT_OUTPUT = 50 * 1024 * 1024
+@@ -101,12 +104,15 @@
+ 
+ PROBING = f"""
+ You may also send a file {PROBE}, which is not part of the solver. It is run once, for at most
+-{PROBE_SECONDS} seconds, in a directory with your solver files and practice.json, a list of all practice puzzles as
+-{{"id", "puzzle", "answer"}}. The next session sees the last {PROBE_CHARS} characters it prints, but not its source, so
+-let every line say what was tested. Its best use is what you cannot settle by reading: check each rule you believe,
+-and its rivals, against every known answer, and print how often each holds and the first few exceptions. It can also
+-compare methods or settings, but a solver that uses its full time on every puzzle may not get through all of them, so
+-take a sample then. Scores and the solver's time per puzzle are measured anyway. Print compactly, the most
++{PROBE_SECONDS} seconds, after your solver has been scored, in a directory with your solver files and two more:
++practice.json, a list of all practice puzzles as {{"id", "puzzle", "answer"}}, and scores.json, a list of the answers
++that drafts gave so far, yours included, with the real scores, as {{"draft", "id", "submitted", "score"}}. The next
++session sees the last {PROBE_CHARS} characters it prints, but not its source, so let every line say what was tested.
++Its best use is what you cannot settle by reading: check each rule you believe, and its rivals, against every known
++answer, and print how often each holds and the first few exceptions. If it is not certain how points are given,
++compute the score under each plausible formula for every entry of scores.json and print which formula fits. It can
++also compare methods or settings, but a solver that uses its full time on every puzzle may not get through all of
++them, so take a sample then. Scores and the solver's time per puzzle are measured anyway. Print compactly, the most
+ important last, and flush as you go. Send it in addition to a complete solver, not instead of one.
+ """
+ 
+@@ -150,7 +156,7 @@
+ # ---------------------------------------------------------------- building a solver
+ 
+ def improve(files, world, practice, api):
+-    state = {"best": None, "attempts": []}
++    state = {"best": None, "attempts": [], "spent": 0.0}
+     try:
+         search(files, world, practice, api, state)
+     except Exception as exc:  # whatever happens, hand over the best solver so far
+@@ -208,28 +214,48 @@
+     if problem and (changed or not (probe or settings)):
+         return unusable(reply, changed, problem)
+     draft = {**base, **changed}
+-    output = run_probe(draft, probe, practice) if probe and api.calls_left > 0 else ""
+     if not changed and not settings:  # only an experiment
+-        return f"\n\nAN EXPERIMENT\nNotes: {notes_of(reply)}\nIt printed:\n{output}"
++        output = timed(state, run_probe, draft, probe, practice, scored_answers(state)) if api.calls_left > 0 else ""
++        return f"\n\nAN EXPERIMENT\nNotes: {notes_of(reply)}\nIt printed:\n{output or '(nothing)'}"
+     if api.trials_left < len(tested):
+         return ""
+-    attempt = {"files": draft, "notes": notes_of(reply), "probe": output, "local": {}, "untried": [],
++    attempt = {"files": draft, "notes": notes_of(reply), "probe": "", "local": {}, "untried": [],
+                "switches": [complaint] if complaint else [], **score(draft, tested, api)}
++    attempt["reports"] = [attempt["report"]]  # with those of all settings tried, kept or not
+     state["attempts"].append(attempt)
+     keep_best(state, attempt)
+     try:
+         try_switches(attempt, settings, tested, api, waiting + api.calls_left)
+     finally:
+         keep_best(state, attempt)
+-    if api.calls_left > 0:  # only a later session can use it
+-        attempt["local"] = run_local(attempt["files"], tested)
++    if api.calls_left > 0:  # only a later session can use these
++        attempt["local"] = timed(state, run_local, attempt["files"], tested) or {}
++        if probe:
++            attempt["probe"] = timed(state, run_probe, attempt["files"], probe, practice, scored_answers(state)) or ""
+     return ""
++
++
++def timed(state, work, *args):
++    """Do local work unless its share of the time is used up. Returns None then."""
++    if state["spent"] > LOCAL_TOTAL:
++        return None
++    start = time.monotonic()
++    try:
++        return work(*args)
++    finally:
++        state["spent"] += time.monotonic() - start
+ 
+ 
+ def score(draft, tested, api):
+     report = api.try_out(draft, [p["id"] for p in tested])
+     scores = {r["id"]: r["score"] or 0 for r in report["results"]}
+     return {"report": report, "scores": scores, "score": sum(scores.values()) / len(tested)}
++
++
++def scored_answers(state):
++    """All answers given so far with their real scores, those of settings that were not kept included."""
++    return [{"draft": n, "id": r["id"], "submitted": r.get("submitted"), "score": r["score"] or 0}
++            for n, a in enumerate(state["attempts"], 1) for report in a["reports"] for r in report["results"]]
+ 
+ 
+ def keep_best(state, attempt):
+@@ -305,6 +331,7 @@
+             continue
+         allowed -= 1
+         result = score(draft, tested, api)
++        attempt["reports"].append(result["report"])
+         better = result["score"] > attempt["score"] + 1e-6
+         attempt["switches"].append(
+             f"{label}: {result['score']:.3f} ({by_level(result, tested)}) against {attempt['score']:.3f} without it, "
+@@ -440,12 +467,11 @@
+     return text
+ 
+ 
+-def run_probe(draft, probe, practice):
++def run_probe(draft, probe, practice, scored):
+     folder = tempfile.mkdtemp(prefix="probe_")
+     try:
+-        write_files(folder, {**draft, PROBE: probe})
+-        with open(os.path.join(folder, "practice.json"), "w", encoding="utf-8") as f:
+-            json.dump(practice, f)
++        write_files(folder, {**draft, PROBE: probe, "practice.json": json.dumps(practice),
++                             "scores.json": json.dumps(scored, default=str)})
+         return run_script(folder, PROBE, PROBE_SECONDS)[1][-PROBE_CHARS:]
+     except Exception as exc:
+         return f"the probe could not be run: {exc!r}"
+@@ -525,6 +551,28 @@
+     return f"Its {SWITCHES}, tried with the real scoring:\n" + "\n".join(attempt["switches"])
+ 
+ 
++def scoring_facts(state, tested):
++    """How the real scoring treated answers equal to the example and answers that differ from it."""
++    known = {p["id"]: json.dumps(p["answer"], sort_keys=True, default=str) for p in tested}
++    seen, same, other = set(), Counter(), Counter()
++    for r in scored_answers(state):
++        if r["submitted"] is None or r["id"] not in known:
++            continue
++        said = json.dumps(r["submitted"], default=str)
++        if (r["id"], said) in seen:
++            continue
++        seen.add((r["id"], said))
++        equal = said == known[r["id"]] or r["submitted"] == json.loads(known[r["id"]])
++        (same if equal else other)[f"{r['score']:.2f}"] += 1
++
++    def listing(counts):
++        return ", ".join(f"{s} ({n} times)" for s, n in counts.most_common(12)) or "none seen"
++
++    return ("What the real scoring gave over all attempts, each different answer counted once:\n"
++            f"answers equal to the example answer: {listing(same)}\n"
++            f"answers that differ from it: {listing(other)}")
++
++
+ def describe(state, tested, shown):
+     best = state["best"]
+     report = best["report"]
+@@ -539,6 +587,10 @@
+     if best["probe"]:
+         parts.append(f"Its {PROBE} printed:\n{best['probe']}")
+     parts.append("Score per puzzle: " + json.dumps({i: round(s, 2) for i, s in best["scores"].items()}))
++    try:
++        parts.append(scoring_facts(state, tested))
++    except Exception as exc:  # only extra evidence
++        print(f"no facts about the scoring: {exc!r}")
+     parts += failures(state, tested, shown)
+     parts += others(state, tested)
+     if best["score"] > 0.999:
+@@ -651,6 +703,8 @@
+ 
+ 
+ DRY_RUN = '''\
++import contextlib
++import io
+ import json
+ import improve
+ 
+@@ -693,7 +747,14 @@
+ practice = [{"id": f"p{n}", "puzzle": {"n": n}, "answer": [n]} for n in range(40)]
+ for reply in (GOOD, PROBED, SWITCHED, PROBE_ONLY, BROKEN, "nothing useful", None):
+     api = Api(reply)
+-    made = improve.improve({"solve.py": "def solve(puzzle):\\n    return None\\n"}, "A world.", practice, api)
++    printed = io.StringIO()
++    with contextlib.redirect_stdout(printed):
++        made = improve.improve({"solve.py": "def solve(puzzle):\\n    return None\\n"}, "A world.", practice, api)
++    printed = printed.getvalue()
++    print(printed)
++    # errors that improve() catches and survives are bugs all the same
++    for sign in ("stopped early", "could not be handled", "no facts about the scoring"):
++        assert sign not in printed, "improve() caught an error of its own: " + printed[-2000:]
+     assert isinstance(made, dict) and "solve.py" in made, "improve() returned no solve.py"
+     assert all(isinstance(t, str) for t in made.values()), "improve() returned something other than text"
+     compile(made["solve.py"], "solve.py", "exec")

@@ -1,0 +1,182 @@
+--- gen4/improve.py
++++ gen5/improve.py
+@@ -6,7 +6,8 @@
+ puzzles here before it is scored. The best draft on the practice puzzles wins, the later one of equals; if practice
+ puzzles and try-outs are left over at the end, the two best drafts are compared on those too. A draft with the full
+ score is tried on further practice puzzles, if there are any, and then reviewed up to twice for cases that practice
+-does not cover.
++does not cover. Each request is told its place in the series: explore first, gather evidence for the last one, then
++hedge the last one with variants, since nobody can repair it.
+ rewrite() writes the next improver: write a draft, run it on a toy world, look it over, return the last that works.
+ """
+ 
+@@ -29,10 +30,11 @@
+ EXPLORE_CHARS = 20000
+ TUNE_SECONDS = 90
+ TUNE_CHARS = 4000
+-LOCAL_SECONDS = 420  # stop running things here after this much of our own time (waiting for the api is free)
++LOCAL_SECONDS = 430  # stop running things here after this much of our own time (waiting for the api is free)
+ LAST_SECONDS = 520  # the same for the tuning script of the last draft
+ REVIEWS = 2  # how often a draft with the full score is reviewed
+ PLAYOFF = 10  # compare the two best drafts at the end if at least this many practice puzzles are unused
++COMPARED = 8  # puzzles a dropped draft lost, or won, that are shown with both answers
+ FULL = 0.9999  # a score from here on counts as the full score
+ EXPLORE = "explore.py"
+ TUNE = "tune.py"
+@@ -86,10 +88,11 @@
+ 
+ EXPLORING = f"""\
+ You may also include a file {EXPLORE}, and nearly always should while anything is uncertain. It is not part of the
+-solver. It is run once, for at most {EXPLORE_SECONDS} seconds on 2 cores, in a directory with your solver files and two
+-data files: practice.json, the list of ALL practice puzzles as {{"id", "puzzle", "answer"}}, and results.json, what the
+-real scorer gave this very draft, as a list of {{"id", "submitted", "score"}} (it may be empty or lack some puzzles). The
+-next request shows what it printed (about {EXPLORE_CHARS} characters). Use it to settle what you cannot settle by
++solver. It is run once, for at most {EXPLORE_SECONDS} seconds on 2 cores with less than 1 GB of memory in all, in a
++directory with your solver files and two data files: practice.json, the list of ALL practice puzzles as {{"id",
++"puzzle", "answer"}}, and results.json, what the real scorer gave this very draft, as a list of {{"id", "submitted",
++"score"}} (it may be empty or lack some puzzles). The next request shows what it printed (about {EXPLORE_CHARS}
++characters). Use it to settle what you cannot settle by
+ reading: test rival hypotheses about the rules on all practice puzzles, count how often each holds, print
+ counterexamples, look into the draft's failures, compare parameters. Test each part of the rules on its own where you
+ can. Think ahead: for each hypothesis that may fail, also print the data that would suggest the right one. Once the
+@@ -99,6 +102,11 @@
+ puzzles. Label what it prints, so it can be understood without the script, and print the most important results early,
+ in case it is stopped. Catch exceptions around each test, so that one mistake does not lose the others. If it calls a
+ solver that searches until a time limit, mind that every such call takes that long."""
++
++GATHER = """\
++The request after this one is the last, and its draft cannot be repaired. So let the script settle every question still
++open now: for each kind of failure that may remain, print what is needed to fix it for good, and stress the draft with
++made-up puzzles."""
+ 
+ TUNING = f"""\
+ If the solver depends on constants, weights or choices between rules that are best fitted to data, you may include a
+@@ -117,8 +125,13 @@
+ best one is kept. Use them where you are torn between readings of a rule, methods or settings. To do so, put a line of
+ exactly this form at the top level of solve.py, and let the code branch on VARIANT (0 up to, not including, the count):
+ VARIANT = 0  # of %d
+-Number the one you believe in most 0. Leave the line out if there is no real doubt, and remove it, with the losing
++Number the one you believe in most 0. Choose variants that will give different answers on a good number of practice
++puzzles, or the comparison says nothing. Leave the line out if there is no real doubt, and remove it, with the losing
+ branches, once the question is settled."""
++
++HEDGE = """\
++In this last draft, variants are also insurance: if you make several changes and some of them might do harm, let
++variant 0 contain all of them, and let the others leave out the riskiest ones."""
+ 
+ IMPROVE_IT = """\
+ Write a better version of it. Find the causes behind the failures, not patches for single puzzles; if its approach is
+@@ -269,6 +282,8 @@
+             plan = f"\n\nAfter this one, one more review can follow.\n{EXPLORING}"
+         else:
+             plan = f"\n\nAfter this one, {api.calls_left - 1} more request(s) can follow.\n{EXPLORING}"
++            if api.calls_left == 2:
++                plan += "\n" + GATHER
+         if not review:
+             plan += "\n\n" + TUNING
+             if best_tuner:
+@@ -277,6 +292,8 @@
+                          "fitting again.\n" + clip(show({TUNE: best_tuner}), 20000))
+         if share > 1:
+             plan += "\n\n" + VARIANTS % (share, share)
++            if last and best_score >= 0:
++                plan += "\n" + HEDGE
+         past = "\n\nATTEMPTS SO FAR\n" + "\n".join(history) if history else ""
+         entry = f"--- Attempt {attempt}"
+         try:
+@@ -322,15 +339,15 @@
+                 f"\nIts {EXPLORE} printed:\n{explored}" if explored else "")
+             if problem:
+                 if script and not changed and "=== FILE:" in reply:
++                    # the note on an earlier attempt still holds
+                     history.append(f"{entry} changed no solver file and only ran {EXPLORE}.{details}")
+-                    note = ""
+                     continue
+                 if "=== FILE:" in reply and not changed:
+                     problem += " (perhaps it was cut off: keep the reply shorter)"
+                 history.append(f"{entry} was unusable: {problem}{details}")
+-                note = f"\n\nThe last reply was unusable: {problem}"
+                 if changed:
+-                    note += "\nIts files, to repair:\n" + clip(show(changed), 40000)
++                    note = (f"\n\nThe reply of attempt {attempt} was unusable: {problem}\nIts files, to repair:\n"
++                            + clip(show(changed), 40000))
+                 continue
+             gained = [i for i in ids if i in best_scores and scores.get(i, 0) > best_scores[i]]
+             lost = [i for i in ids if i in best_scores and scores.get(i, 0) < best_scores[i]]
+@@ -354,9 +371,11 @@
+                 standing += "\n" + describe(report, tried, scores, runs, shown)
+             else:
+                 history.append(f"{entry} scored {score:.3f}, worse than the best, and was dropped.{details}")
+-                note = (f"\n\nTHE LAST ATTEMPT was dropped with {score:.3f}. Against the best draft it did better on "
++                note = (f"\n\nATTEMPT {attempt} was dropped with {score:.3f}. Against the best draft it did better on "
+                         f"{json.dumps(gained)} and worse on {json.dumps(lost)}. "
+                         f"First error: {clip(str(report.get('error')), 3000)}\n"
++                        + side_by_side(gained, lost, tried, best_results, report["results"])
++                        + "Find out why it lost these before you reuse its ideas. "
+                         "Keep what helped, drop what hurt, or take another way. The files it changed:\n"
+                         + clip(show(changed), 40000))
+         except Exception as exc:  # never lose the best draft
+@@ -368,14 +387,20 @@
+ 
+ 
+ def rewrite(files, record, api):
+-    request = "\n".join([IMPROVER % record["budget"], "\nTHE PROGRAM", show(files), "\nITS LAST JOB",
++    budget = {"calls": 4, "trials": 400, **(record.get("budget") or {})}
++    request = "\n".join([IMPROVER % budget, "\nTHE PROGRAM", show(files), "\nITS LAST JOB",
+                          clip(json.dumps(record, default=str), 20000)])
+     good, feedback = None, ""
+     for _ in range(3):
+         if api.calls_left <= 0:
+             break
+-        reply = api.ask(request + feedback) or ""
+-        if good and reply.strip() and "=== FILE:" not in reply:
++        try:
++            reply = api.ask(request + feedback) or ""
++        except Exception:  # never lose a draft that works
++            break
++        if not reply.strip():
++            continue  # nothing came back: ask the same again
++        if good and "=== FILE:" not in reply:
+             break  # nothing left to fix
+         changed = parse_files(reply)
+         draft = {**files, **(good or {}), **changed}
+@@ -429,7 +454,29 @@
+         if differ:
+             table = {i: [round(o[3].get(i, 0), 2) for o in outcomes] for i in differ}
+             text += " Puzzles on which they differ, scores in the same order: " + clip(json.dumps(table), 3000)
++            ideal = sum(max(o[3].get(i, 0) for o in outcomes) for i in ids) / max(1, len(ids))
++            if ideal > score + 0.001:
++                text += (f" The best variant for each puzzle would give {ideal:.3f}: look for the rule behind it, or a "
++                         "way to tell from the puzzle or the candidate answers which one to trust.")
++        else:
++            text += " They scored the same on every puzzle, so practice does not decide between them."
+     return candidate, report, scores, score, text
++
++
++def side_by_side(gained, lost, tried, old, new):
++    """Show what the best draft and a dropped one answered where their scores differ."""
++    before = {r["id"]: r for r in old}
++    after = {r["id"]: r for r in new}
++    parts = []
++    for title, moved in (("worse", lost), ("better", gained)):
++        for p in [p for p in tried if p["id"] in moved][:COMPARED]:
++            i = p["id"]
++            lines = [f"--- {i}, on which it did {title}", f"answer: {clip(json.dumps(p['answer']), 600)}"]
++            for who, found in (("the best draft", before.get(i, {})), ("the dropped one", after.get(i, {}))):
++                said = clip(json.dumps(found.get("submitted"), default=str), 600)
++                lines.append(f"{who} said ({found.get('score') or 0:.2f}): {said}")
++            parts.append("\n".join(lines))
++    return "\n".join(parts) + "\n" if parts else ""
+ 
+ 
+ def widen(api, draft, practice, start):
+@@ -502,6 +549,9 @@
+         if own:
+             levels.append(f"{sum(own) / len(own):.2f}")
+     parts.append("Mean score per level, easiest first: " + ", ".join(levels))
++    values = [scores.get(p["id"], 0) for p in tried]
++    whole, zero = sum(v >= FULL for v in values), sum(v <= 0 for v in values)
++    parts.append(f"{whole} puzzles got the full score, {len(values) - whole - zero} a part of it, {zero} nothing.")
+     seen = [scores.get(p["id"], 0) for p in tried if p["id"] in shown]
+     unseen = [scores.get(p["id"], 0) for p in tried if p["id"] not in shown]
+     if seen and unseen:

@@ -1,0 +1,776 @@
+--- gen3/improve.py
++++ gen4/improve.py
+@@ -34,8 +34,10 @@
+   If using randomness, prefer reproducible results and avoid dependence on hash order.
+   For algorithms with a time cutoff, check the clock inside potentially long operations.
+   Include a short module docstring describing the algorithm, key assumptions, expected
+-  complexity and the most promising improvement if this method falls short. This will
+-  let a subsequent designer understand your approach without seeing your reasoning.
++  complexity, likely failure modes and one concrete competing approach. Identify any
++  uncertain interpretation separately from implementation limitations. If using a
++  policy switch, describe exactly which decisions differ and when each should win.
++  This information will accompany measured results in later design sessions.
+ - Work backwards from the actual scoring rule. Distinguish feasibility, answer quality
+   and output formatting. Where possible implement an independent check of feasibility
+   and a way to evaluate competing answers using only the puzzle. Check that this
+@@ -44,6 +46,16 @@
+   the dominant operation count on the largest inputs. For uncertain inference, consider
+   how examples were generated and which information is available at prediction time.
+   Avoid arbitrary assumptions that only explain a few demonstrations.
++- Privately distinguish what the specification guarantees, what the examples establish,
++  and what is still uncertain. Identify the strongest simple baseline and a materially
++  stronger approach. Estimate their likely failure rates and computational costs.
++  For latent rules or ambiguous answers, consider multiple compatible explanations
++  and how to distinguish them using the input. For optimization, distinguish a cheap
++  surrogate from the actual scoring objective and check the final answer independently.
++  Where an exact algorithm seems too costly, look for useful bounds, decomposition,
++  pruning, caching or a hybrid with an exact solution on tractable subproblems.
++  Use these suggestions selectively. A short correct derivation is preferable to
++  unnecessary machinery. Do not include your private reasoning in the reply.
+ 
+ {FORM}
+ """
+@@ -285,6 +297,37 @@
+                     k = exact[0]
+                     possibilities.append((len(old), k, len(target), new))
+             if not possibilities:
++                # Recover a uniquely matching edit with harmless differences
++                # in blank lines. Preserve indentation and all nonblank text.
++                for separator in re.finditer(r"^=== WITH ===[ \t]*\n", body, re.M):
++                    old, new = body[:separator.start()], body[separator.end():]
++                    target = [s.rstrip(" \t") for s in old.splitlines() if s.strip()]
++                    if len(target) < 2:
++                        continue
++                    positions = [k for k, s in enumerate(normalized) if s.strip()]
++                    dense = [normalized[k] for k in positions]
++                    hits = [k for k, s in enumerate(dense)
++                            if s == target[0] and dense[k:k+len(target)] == target]
++                    if len(hits) != 1:
++                        continue
++                    start = positions[hits[0]]
++                    stop = positions[hits[0] + len(target) - 1] + 1
++                    # Blank lines inside multiline literals are meaningful.
++                    # Restrict relaxed matching to code outside those literals.
++                    try:
++                        import io
++                        import tokenize
++                        tokens = tokenize.generate_tokens(io.StringIO(source).readline)
++                        protected = any(
++                            t.type == tokenize.STRING and t.start[0] != t.end[0]
++                            and t.start[0] <= stop and t.end[0] > start
++                            for t in tokens
++                        )
++                    except (SyntaxError, tokenize.TokenError, IndentationError):
++                        protected = True
++                    if not protected:
++                        possibilities.append((len(old), start, stop-start, new))
++            if not possibilities:
+                 return None, f"Edit in {name} did not match uniquely. Use a complete FILE block."
+             _, k, width, new = max(possibilities)
+             merged[name] = "".join(lines[:k]) + new + "".join(lines[k + width:])
+@@ -473,23 +516,23 @@
+ 
+ def policy_request(count):
+     if not count:
+-        return ""
+-    return f"""OPTIONAL PAIRED EXPERIMENT
+-There is enough evaluation budget to test up to {count} additional versions of your code
+-without another model call. If a substantive design choice is uncertain, implement the
+-alternatives using one module-level integer assignment in solve.py, exactly like this:
++        return (
++            "Concentrate on one strong implementation. Remove or freeze obsolete "
++            "experimental switches. Only your submitted default will be evaluated."
++        )
++    return """OPTIONAL CONTROLLED EXPERIMENT
++If there is a consequential unresolved hypothesis that can be tested cheaply, you may
++supply ONE alternative by assigning this module-level integer in solve.py:
+ SOLVER_POLICY = 0  # variants: 2
+-Use contiguous values 0 and 1{', or 0, 1 and 2 with variants: 3' if count >= 2 else ''}.
+-The evaluator changes only this digit and tests each version in a separate fresh process.
+-Briefly document what each setting means. Make the default your strongest prediction.
+-Useful experiments distinguish competing interpretations, objectives, inference methods,
+-search strategies or combinations. Each setting must be a complete competitive solver
+-within the same runtime limit. Share common code. Avoid running unused branches.
+-Document each setting in the module docstring so the next designer can interpret its
+-measured results. Favor comparisons that could change the next design decision.
+-The previous best source is already saved and scored. Avoid spending a setting on an
+-unchanged control or a cosmetic variation. Replace obsolete switches. Omit the switch
+-when the best method is clear or alternatives would compromise implementation quality."""
++The evaluator will also run the same code with the digit changed to 1. Use policy 0
++for your strongest prediction. Both settings must be complete competitive solutions.
++Document the specific hypothesis, what changes, and the observable circumstances
++where the alternative should win. Share the rest of the implementation.
++A useful experiment can test a different interpretation, inference method, objective,
++search procedure or decision rule. Avoid minor parameter changes, an unchanged copy of
++an earlier solution, or duplicating an experiment already measured. Remove obsolete
++switches. If there is no compelling experiment, omit the switch and invest the full
++reply in the best algorithm. Correctness and depth of the primary solution come first."""
+ 
+ 
+ def evaluate(c, indices, practice, api):
+@@ -981,9 +1024,10 @@
+         return "initial"
+     best = ranked[0]
+     score = mean(best, common)
+-    leaders = family_leaders(ranked)
+-    if best["errors"] or best["missing"] - best["unavailable"]:
+-        if len(leaders) >= 2 and score < .05 and remaining > 1:
++    generated = [c for c in family_leaders(ranked) if c["family"]]
++    broken = bool(best["errors"] or best["missing"] - best["unavailable"])
++    if broken:
++        if remaining > 1 and len(generated) >= 2 and score < .05:
+             return "explore"
+         return "error"
+     if remaining <= 1:
+@@ -992,35 +1036,27 @@
+         return "explore"
+     if score >= .96:
+         return "repair"
+-    if len(leaders) == 1:
+-        if len(ranked) > 1:
+-            complementary = max(gains(c, best, common) for c in ranked[1:]) / len(common)
+-            if complementary > max(.035, .20 * (1 - score)):
+-                return "combine"
+-        # A localized defect is often cheaper to repair than to rediscover.
+-        # Several distinct policies with the same low scores instead suggest
+-        # that the shared assumptions deserve an independent derivation.
+-        if score >= .78 or (remaining == 2 and score >= .30):
++    # A supplied baseline and several switches are not independent derivations.
++    # Protect one fresh attempt when there is substantial unresolved headroom.
++    if not generated:
++        return "repair" if score >= .75 else "explore"
++    if len(generated) == 1:
++        if score >= .82 or (remaining == 2 and score >= .45):
+             return "repair"
+         return "explore"
+-    # Judge progress against the strongest earlier family on this same panel.
+-    # A new switch in an otherwise unchanged algorithm is weak evidence that
+-    # the remaining headroom is being addressed.
+-    newest = max(c["family"] for c in ranked)
+-    old = next(c for c in ranked if c["family"] != newest)
+-    new = next(c for c in ranked if c["family"] == newest)
+-    improvement, se = paired_gap(new, old, common)
+-    complementary = max(gains(c, best, common) for c in ranked[1:]) / len(common)
+-    if complementary > max(.025, .12 * (1 - score)):
++    if score < .10:
++        return "explore"
++    donor = useful_alternative(best, ranked[1:], common)
++    complement = gains(donor, best, common) / len(common)
++    wins = sum(donor["scores"][i] > best["scores"][i] + 1e-7 for i in common)
++    if wins >= min(2, len(common)) and complement > max(.025, .12 * (1 - score)):
+         return "combine"
+-    if score < .15:
++    newest = max(generated, key=lambda c: c["family"])
++    old = next(c for c in ranked if c["family"] != newest["family"])
++    improvement, se = paired_gap(newest, old, common)
++    if remaining > 2 and score < .85 and improvement <= max(.01, .5 * se):
+         return "explore"
+-    if score < .90 and improvement <= max(.01, .5 * se):
+-        # After two independent derivations, use their concrete mistakes
+-        # for a targeted repair before spending another call on synthesis.
+-        if remaining == 2 and score >= .30:
+-            return "repair"
+-        return "explore"
++    # Reserve a feedback-driven iteration before the final synthesis.
+     return "repair"
+ 
+ 
+@@ -1062,6 +1098,75 @@
+ conventions, degenerate inputs and resource use at unseen sizes. Make a concrete robustness
+ improvement or give a simpler independently justified solution. Preserve correct behavior."""
+ 
++def method_history(ranked, common):
++    """Carry algorithmic information across otherwise memoryless calls."""
++    parts = []
++    for c in family_leaders(ranked):
++        try:
++            doc = ast.get_docstring(ast.parse(c["files"]["solve.py"])) or ""
++        except (SyntaxError, ValueError, RecursionError):
++            doc = ""
++        if not doc:
++            doc = source_outline(c["files"])
++        versions = [v for v in ranked if v["family"] == c["family"]]
++        results = ", ".join(
++            f"draft {v['number']}{policy_label(v)} {mean(v, common):.4f}"
++            + (" execution error" if v["errors"] else "")
++            for v in versions
++        )
++        parts.append(results + "\n" + clip(doc, 850))
++    return clip("\n\n".join(parts), 4200)
++
++
++def residual_evidence(best, others, indices, examples):
++    """Expose the distribution of losses and transfer opportunities.
++
++    Counts and totals describe the complete paired panel. Example selection
++    below deliberately overrepresents informative failures.
++    """
++    if not indices:
++        return ""
++    members = [best] + others
++    groups = {}
++    for i in indices:
++        s = best["scores"][i]
++        top = max(c["scores"][i] for c in members)
++        if s >= .999999:
++            key = "Leader full score"
++        elif top > s + 1e-7:
++            key = "Another draft improves on leader"
++        elif top <= 1e-9:
++            key = "Every draft scores zero"
++        elif all(abs(c["scores"][i] - s) <= 1e-7 for c in members):
++            key = "Shared partial score"
++        else:
++            key = "Leader best but below full score"
++        groups.setdefault(key, []).append(i)
++    lines = ["Loss distribution on the entire development panel. "
++             "Full score may be unattainable on some inputs."]
++    for key, group in groups.items():
++        lost = sum(1 - best["scores"][i] for i in group)
++        recoverable = sum(max(c["scores"][i] for c in members)
++                          - best["scores"][i] for i in group)
++        lines.append(f"{key}: {len(group)} cases, total shortfall {lost:.3f}, "
++                     f"oracle gain {recoverable:.3f}.")
++    # Use only coarse input properties. Do not mine arbitrary fields for
++    # correlations among a large number of possible predictors.
++    if others and len(indices) >= 12:
++        donor = useful_alternative(best, others, indices)
++        ordered = sorted(indices, key=lambda i: len(examples[i][0]))
++        if len(examples[ordered[0]][0]) != len(examples[ordered[-1]][0]):
++            bands = []
++            for j in range(3):
++                ids = ordered[len(ordered)*j//3:len(ordered)*(j+1)//3]
++                gap, se = paired_gap(donor, best, ids)
++                bands.append(f"{len(ids)} cases {gap:+.3f} (SE {se:.3f})")
++            lines.append(f"Draft {donor['number']} minus leader by increasing input "
++                         "length thirds: " + ", ".join(bands)
++                         + ". Descriptive only, not evidence for a routing threshold.")
++    return "\n".join(lines)
++
++
+ def solver_request(files, world, examples, signatures, visible, ranked, common,
+                    turn, remaining, note):
+     parts = [SOLVER, "WORLD SPECIFICATION\n" + str(world),
+@@ -1072,7 +1177,7 @@
+     # Keep prompt length predictable as the source grows. The specification
+     # and editable base take precedence over optional repeated evidence.
+     source_size = len(show(ranked[0]["files"] if ranked else files))
+-    example_budget = max(6500, min(27000, 52000 - source_size - len(str(world))))
++    example_budget = max(5500, min(26000, 48000 - source_size - len(str(world))))
+     if mode == "initial":
+         parts.extend([
+             "STARTING FILES\n" + show(files),
+@@ -1103,28 +1208,16 @@
+         ])
+         if hard:
+             parts.append("Challenging development cases:\n" + "\n\n".join(hard))
+-        if fresh:
+-            # A compact description helps a fresh session avoid independently
+-            # implementing the same obvious approach. Omit implementation code.
+-            try:
+-                tree = ast.parse(best["files"]["solve.py"])
+-                method = ast.get_docstring(tree) or ""
+-            except (SyntaxError, ValueError, RecursionError):
+-                method = ""
+-            if method:
+-                parts.append(
+-                    "One method already tested, described by its author. "
+-                    "Treat its assumptions as hypotheses. Seek an independent derivation "
+-                    "or a material advance over this method.\n" + clip(method, 900)
+-                )
+-        else:
++        history = method_history(ranked, common)
++        if history:
+             parts.append(
+-                "Previous methods to reconsider:\n" + "\n".join(
+-                    f"Draft {c['number']}, mean {mean(c, common):.4f}\n"
+-                    + clip(source_outline(c["files"]), 1200)
+-                    for c in family_leaders(ranked)[:3]
+-                )
++                "Methods already attempted, summarized by their authors. These are "
++                "fallible hypotheses. Scores use the same development cases. Seek a "
++                "different mechanism or a substantial advance over the existing methods.\n"
++                + clip(history, 1300 if fresh else 3600)
+             )
++        if common:
++            parts.append(residual_evidence(best, ranked[1:], common, examples))
+         parts.append(EXPLORE)
+         parts.append(
+             "Privately derive at least two plausible approaches. Compare their assumptions, "
+@@ -1134,48 +1227,49 @@
+     else:
+         best, others = ranked[0], ranked[1:]
+         base = best["files"]
++        leader_source = show(base)
+         evidence, used = diagnostic(best, others, common, examples, turn)
+-        parts.append("PRACTICE EVIDENCE\n" + evidence)
++        parts.append(residual_evidence(best, others, common, examples))
++        if others:
++            parts.append("MEASURED METHODS. Descriptions are author hypotheses.\n"
++                         + method_history(ranked, common))
++        # Set one shared allowance for optional context. Always retain the
++        # editable source, specification, error report and actionable evidence.
++        room = max(9500, 63000 - sum(map(len, parts)) - len(leader_source)
++                   - min(4500, len(note)) - 3500)
+         recent = experiment_feedback(best, others, common, examples)
++        donor_text = ""
++        independent = [c for c in others if c["family"] != best["family"]]
++        if independent:
++            donor = useful_alternative(best, independent, common)
++            benefit = gains(donor, best, common)
++            if benefit > 1e-6 and room >= 15000:
++                allowance = min(18000, max(2800, room - 14500), room // 2)
++                donor_text = (
++                    f"ALTERNATIVE draft {donor['number']} for comparison only. "
++                    "Incorporate any needed code explicitly.\n"
++                    + alternative_source(donor, best, allowance)
++                )
++            elif recent and room >= 20000:
++                latest = max(independent, key=lambda c: (c["family"], mean(c, common)))
++                donor_text = (f"Previous experiment, draft {latest['number']}:\n"
++                              + alternative_source(latest, best, 4200))
++        remaining_room = max(7500, room - len(donor_text))
++        recent = clip(recent, min(3500, remaining_room // 6))
++        remaining_room -= len(recent)
++        evidence = clip(evidence, max(6000, min(23500, remaining_room)))
++        parts.append("PRACTICE EVIDENCE. Failures are deliberately oversampled.\n"
++                     + evidence)
+         if recent:
+             parts.append(recent)
+         extra = select_examples(examples, rotated,
+-                                max(0, min(9500, example_budget - 13500 - len(recent))),
++                                max(0, min(8500, remaining_room - len(evidence))),
+                                 used, signatures)
+         if extra:
+             parts.append("ADDITIONAL INPUTS AND REFERENCE ANSWERS\n" + extra)
+-        leader_source = show(base)
+-        parts.append("CURRENT LEADER. Apply changes to these files.\n" + leader_source)
+-        if others:
+-            alt = useful_alternative(best, others, common)
+-            if gains(alt, best, common) > 1e-6 and alt["family"] != best["family"]:
+-                parts.append(
+-                    f"ALTERNATIVE draft {alt['number']} for comparison only. Its files are "
+-                    "not included unless you incorporate their code.\n"
+-                    + alternative_source(alt, best, max(3500, min(
+-                        23000, 44000 - len(leader_source) - len(str(world)))))
+-                )
+-            latest_family = max(c["family"] for c in ranked)
+-            latest = max((c for c in ranked if c["family"] == latest_family),
+-                         key=lambda c: ranking(c, common))
+-            if (latest["family"] != best["family"] and
+-                    (latest is not alt or gains(alt, best, common) <= 1e-6)):
+-                parts.append(
+-                    f"Previous experiment, draft {latest['number']}, for diagnosis:\n"
+-                    + alternative_source(latest, best, 5500)
+-                )
+-            # A same-family switch is already visible in the editable source.
+-            # When it wins the donor ranking, still expose a useful independent
+-            # implementation if its complementary successes are substantial.
+-            if alt["family"] == best["family"]:
+-                independent = [c for c in others if c["family"] != best["family"]]
+-                if independent:
+-                    donor = useful_alternative(best, independent, common)
+-                    if donor is not latest and gains(donor, best, common) > .02 * len(common):
+-                        parts.append(
+-                            f"Independent draft {donor['number']} for comparison:\n"
+-                            + alternative_source(donor, best, 7500)
+-                        )
++        if donor_text:
++            parts.append(donor_text)
++        parts.append("CURRENT LEADER. Apply changes only to these files.\n" + leader_source)
+         instruction = {"repair": REPAIR, "final": REFINE, "error": FIX_ERROR,
+                        "combine": COMBINE}[mode]
+         if common and mode != "error":
+@@ -1189,9 +1283,14 @@
+         parts.append(instruction)
+         parts.append(
+             "Before coding, privately trace a specific lost case and a successful case "
+-            "when available. Separate a wrong model of the task from an implementation "
+-            "bug or insufficient search. Prioritize expected score gain over the number "
+-            "of individually fixed examples. Recheck changed code against both cases."
++            "when available. Identify the earliest decision responsible for the loss. "
++            "Separate a wrong model of the task from an implementation bug, irreducible "
++            "uncertainty or insufficient search. Use the distribution of total losses "
++            "to choose a high-impact intervention. Shared failures can require a new "
++            "algorithm even when combining drafts looks attractive. A combination "
++            "needs an actual decision rule available at solve time. Do not infer a "
++            "routing rule from a handful of wins. Check changed code on both cases, "
++            "including output conversion, worst-case cost and possible regressions."
+         )
+         parts.append(EDIT)
+     if note:
+@@ -1210,36 +1309,47 @@
+ def rejection(problem, reply):
+     note = str(problem)
+     if isinstance(reply, str) and "unchanged" not in note:
+-        if len(reply) <= 14000:
++        if len(reply) <= 10000:
+             note += "\nRejected reply for diagnosis:\n" + reply
+         elif "Unfinished" in note:
+-            note += "\nPrevious answer was incomplete. Use a shorter solution."
++            note += ("\nPrevious answer was incomplete. Use a shorter solution. "
++                     "Preserve the central algorithm and simplify secondary features.\n"
++                     + clip(reply, 2500))
+         else:
+-            note += "\nExcerpts of rejected reply:\n" + clip(reply, 5000)
++            # Show the actual neighborhood of a compilation error when available.
++            match = re.search(r"line (\d+)", note)
++            if match:
++                number = int(match.group(1))
++                lines = reply.splitlines()
++                if 0 < number <= len(lines):
++                    note += ("\nApproximate error neighborhood:\n"
++                             + clip("\n".join(lines[max(0, number-7):number+6]), 2200))
++            note += "\nExcerpts of rejected reply:\n" + clip(reply, 3500)
+     return note
+ 
+ 
+ def trial_plan(n, calls, trials):
+-    """Split practice into feedback, a late diagnostic probe and blind selection.
+-
+-    The second return value is a minimum number of untouched cases, independent
+-    of the number of generated policies. Additional unused cases can be raced.
++    """Budget a shared panel, fresh feedback and a substantial blind race.
++
++    Budget for one implementation per call plus a limited number of
++    experiments. Spare trials can expand the panel or compare more finalists.
+     """
+     if not n or not calls or not trials:
+         return 0, 0
+-    capacity = trials // min(calls, trials)
++    calls = min(calls, trials)
++    capacity = trials // calls
+     if n <= 3 or capacity < 4:
+         return min(n, capacity), 0
+-    blind = min(max(1, round(.30 * n)), max(1, trials // 10))
+-    if calls == 1:
+-        return max(1, min(n - blind, (trials - 2 * blind) // 3)), blind
+-    # Aim for two versions per call plus a shared late probe. For a small
+-    # practice pool, keep enough examples for inference and failure analysis.
+-    panel = min(max(3, round(.56 * n)),
+-                max(2, (trials - 2 * blind) // (2 * calls + 1)),
+-                n - blind, capacity)
+-    blind = min(blind, max(0, (trials - calls * panel) // 2))
+-    return panel, blind
++    blind = min(max(1, round(.35 * n)), max(1, trials // 7))
++    blind = min(blind, max(0, (trials - 3 * calls) // 2))
++    probe = min(max(1, round(.15 * n)), max(1, trials // 40)) if calls > 1 else 0
++    versions = calls + max(1, calls // 2)
++    target = max(3, n - blind - probe)
++    available = max(calls, trials - 2 * blind)
++    panel = min(target, n - blind, capacity,
++                max(2, available // versions - probe))
++    panel = min(panel, available // calls)
++    return max(1, panel), blind
+ 
+ 
+ def evaluation_horizon(n, panel, blind, calls, trials):
+@@ -1255,21 +1365,40 @@
+     return min(n, panel + max(blind, remaining // 2))
+ 
+ 
+-def extra_slots(api, panel, blind, tested, remaining):
+-    """Protect future defaults, a late probe and a paired final comparison."""
++def extra_slots(api, common, blind, tested, remaining, room):
++    """Offer at most one switch, conditional on its likely information value."""
++    panel = len(common)
+     if not panel or remaining <= 0:
+         return 0
+     spare = api.trials_left - remaining * panel - 2 * blind
+     if remaining > 1:
+-        # Reserve a small diagnostic expansion before the last model call.
+-        spare -= max(1, panel // 7) * (len(tested) + remaining + 1)
++        probe = min(room, max(1, panel // 4))
++        spare -= probe * (len(tested) + remaining + 1)
+     if spare < panel:
+         return 0
+-    # Prefer a paired choice in each later reply to three versions of an
+-    # early hypothesis. Permit additional policies when the pool is small.
+-    if spare < panel * remaining:
+-        return int(remaining == 1 or spare >= panel * (remaining - 1))
+-    return min(2, spare // (panel * remaining))
++    ranked, paired = measured_ranking(tested, common)
++    if ranked and paired:
++        best = ranked[0]
++        if best["errors"] or mean(best, paired) >= .995:
++            return 0
++        # If earlier switches rarely affect decisions that score, prioritize
++        # independent implementation and more observations per finalist.
++        comparisons = []
++        for c in ranked:
++            if c["default"]:
++                continue
++            parent = next((p for p in ranked if p["default"]
++                           and p["family"] == c["family"]), None)
++            if parent:
++                changed = sum(abs(c["scores"][i] - parent["scores"][i]) > 1e-7
++                              for i in paired)
++                comparisons.append(changed / len(paired))
++        if comparisons and max(comparisons) < .08 and remaining > 1:
++            return 0
++    # With scarce slots, preserve an experiment for the synthesis call.
++    if remaining > 1 and spare < 2 * panel:
++        return 0
++    return 1
+ 
+ 
+ def extend_panel(tested, common, order, practice, api, future, blind, perfect):
+@@ -1289,6 +1418,10 @@
+         denominator = len(tested) + future
+     count = min(room, budget // denominator)
+     count = min(count, max(3, len(common) // (2 if perfect else 3)))
++    # For small pools with ample budget, expose all remaining development
++    # examples before synthesis. Keep the entire blind allocation intact.
++    if future == 1 and room <= budget // denominator:
++        count = room
+     if count <= 0:
+         return common
+     extra = order[len(common):len(common) + count]
+@@ -1307,13 +1440,48 @@
+ 
+ 
+ def final_rank(c, development, blind):
+-    # Development cases influenced generation. Ramp up the relative weight
+-    # of the blind panel smoothly so a tiny batch cannot dominate selection.
++    # Development evidence remains useful, especially for small practice
++    # pools. Increase the relative weight of independent observations smoothly.
+     indices = development + blind
+-    weight = 1.0 + len(blind) / (len(blind) + 15)
++    weight = 1.0 + 1.5 * len(blind) / (len(blind) + 20)
+     total = sum(c["scores"][i] for i in development)
+     total += weight * sum(c["scores"][i] for i in blind)
+     return (round(total, 10),) + ranking(c, indices)
++
++
++def paired_uncertainty(a, b, dev, valid):
++    """Difference and descriptive SE under the same weights as final_rank."""
++    weight = 1.0 + 1.5 * len(valid) / (len(valid) + 20)
++    total = len(dev) + weight * len(valid)
++    if not total:
++        return 0.0, 1.0
++    values = [(a["scores"][i] - b["scores"][i], w)
++              for group, w in ((dev, 1.0), (valid, weight)) for i in group]
++    gap = sum(x * w for x, w in values) / total
++    square = sum(w * w * (x - gap) ** 2 for x, w in values)
++    correction = len(values) / max(1, len(values) - 1)
++    return gap, math.sqrt(square * correction) / total
++
++
++def select_winner(active, dev, valid):
++    """Avoid chasing tiny noisy improvements from optional switches.
++
++    A default is an explicit prior supplied before measuring its alternatives.
++    Prefer it only for near-ties within the same model reply. Independent
++    implementations compete by their paired weighted performance.
++    """
++    ordered = sorted(active, key=lambda c: final_rank(c, dev, valid), reverse=True)
++    representatives = []
++    for c in family_leaders(ordered):
++        parent = next((p for p in ordered if p["family"] == c["family"]
++                       and p["default"]), None)
++        if parent is not None and parent is not c and not parent["errors"]:
++            gap, se = paired_uncertainty(c, parent, dev, valid)
++            blind_gap = mean(c, valid) - mean(parent, valid)
++            if gap <= .35 * se and (not valid or blind_gap <= 0):
++                c = parent
++        representatives.append(c)
++    return max(representatives, key=lambda c: final_rank(c, dev, valid))
+ 
+ 
+ def shortlist(active, dev, valid, count):
+@@ -1334,12 +1502,18 @@
+         used = {keys[c["number"]] for c in chosen}
+         families = {c["family"] for c in chosen}
+         def priority(c):
+-            gap, se = paired_gap(chosen[0], c, indices)
++            gap, se = paired_uncertainty(chosen[0], c, dev, valid)
+             close = gap <= 1.5 * se + .5 / max(1, len(indices))
+             distinct = keys[c["number"]] not in used
+-            return (close, distinct if close else False,
+-                    c["family"] not in families if close and not distinct else False,
+-                    final_rank(c, dev, valid))
++            # A small diversity bonus breaks near-ties without allowing a
++            # clearly inferior but high-variance solver to jump the queue.
++            bonus = min(.012, .25 * se + .12 / max(1, len(indices)))
++            priority_score = -gap
++            if close and distinct:
++                priority_score += bonus
++            if close and c["family"] not in families:
++                priority_score += .5 * bonus
++            return (priority_score, final_rank(c, dev, valid))
+         winner = max(rest, key=priority)
+         chosen.append(winner)
+         rest.remove(winner)
+@@ -1349,8 +1523,9 @@
+ def finish(tested, common, order, practice, api, reserve=0):
+     """Race contenders on undisclosed cases while protecting final coverage.
+ 
+-    Testing k contenders on one case costs k-2 extra trials relative to
+-    testing just the finalists. Charge that overhead only to spare capacity.
++    Charge the cost of extra contenders to surplus trials. Where feasible,
++    compare every plausible solver on the entire reserved sample. Avoid
++    repeated elimination rounds on very small batches.
+     """
+     active, dev = measured_ranking(tested, common)
+     seen = len(common)
+@@ -1370,19 +1545,22 @@
+             if len(active) > 2:
+                 plausible = 1
+                 for c in active[1:]:
+-                    gap, se = paired_gap(active[0], c, dev + valid)
+-                    if gap <= 1.65 * se + 1 / max(1, len(dev) + len(valid)):
++                    gap, se = paired_uncertainty(active[0], c, dev, valid)
++                    if gap <= 1.65 * se + .75 / max(1, len(dev) + len(valid)):
+                         plausible += 1
+-                # Avoid a one-case elimination round when many nearly
+-                # identical candidates would consume most of the budget.
+-                probe = min(left, max(3, min(10, available // 8)))
++                # A useful first blind comparison needs enough observations
++                # to change a decision. When the panel is short, favor full
++                # coverage over evaluating many variants on a few cases.
++                probe = min(left, max(6, min(24, max(protected // 2, available // 10))))
+                 target = min(len(active), max(2, plausible),
+                              max(2, available // probe), 2 + spare // probe)
++                if left <= 20 and available >= 2 * left:
++                    target = min(target, max(2, available // left))
+                 active = shortlist(active, dev, valid, target)
+             count = min(left, available // len(active))
+-            if len(active) > 2:
++            if len(active) > 2 and count < left:
+                 count = min(count, spare // (len(active) - 2))
+-                if count < left:
++                if count < protected:
+                     count = min(count, max(1, available // (2 * len(active))))
+             if count <= 0:
+                 active = shortlist(active, dev, valid, 2)
+@@ -1401,7 +1579,7 @@
+             active = shortlist(active, dev, valid, max(2, (len(active) + 1) // 2))
+     dev = comparable(active, common)
+     valid = comparable(active, blind)
+-    return max(active, key=lambda c: final_rank(c, dev, valid))["files"]
++    return select_winner(active, dev, valid)["files"]
+ 
+ 
+ def improve(files, world, practice, api):
+@@ -1458,14 +1636,14 @@
+         if remaining <= 0:
+             break
+         ranked, evidence_cases = measured_ranking(tested, common)
+-        slots = extra_slots(api, len(common), blind, tested, remaining)
++        slots = extra_slots(api, common, blind, tested, remaining,
++                            max(0, horizon - len(common) - blind))
+         if retry_request is not None:
+             request = retry_request + "\n\nCORRECT THE REJECTED REPLY\n" + note
+             base = retry_base
+             original_request = retry_request
+             retry_request = None
+-            if slots:
+-                request += "\n\n" + policy_request(slots)
++            request += "\n\n" + policy_request(slots)
+         else:
+             request, base = solver_request(
+                 files, world, examples, signatures, visible, ranked, evidence_cases,
+@@ -1479,8 +1657,7 @@
+                     + show(base) + "\n" + EDIT
+                 )
+             original_request = request
+-            if slots:
+-                request += "\n\n" + policy_request(slots)
++            request += "\n\n" + policy_request(slots)
+         reply = ask(api, request)
+         try:
+             draft, problem = merge_reply(base, reply)
+@@ -1534,7 +1711,13 @@
+         if perfect or future == 1:
+             previous_count = len(common)
+             previous_leader = leader
+-            common = extend_panel(tested, common, order[:horizon], practice, api,
++            # A perfect early panel deserves a stress test, while preserving
++            # a separate opportunity for fresh feedback before synthesis.
++            probe_horizon = horizon
++            if future > 1:
++                room = max(0, horizon - len(common) - blind)
++                probe_horizon -= room // 2
++            common = extend_panel(tested, common, order[:probe_horizon], practice, api,
+                                   future, blind, perfect)
+             visible = common + training
+             measured, evidence_cases = measured_ranking(tested, common)
+@@ -1557,12 +1740,32 @@
+                     )
+                 # Give the last fresh session the actual newly exposed
+                 # counterexamples, even when older failures fill its report.
+-                for i in losses[:2]:
++                # Show fresh cases that distinguish generalization from
++                # development performance, including a regression if possible.
++                fresh_priority = []
++                if len(measured) > 1:
++                    old_best = previous_leader
++                    if any(old_best is c for c in measured):
++                        old_score = mean(old_best, fresh_cases)
++                        note += (f"\nPre-probe leader mean on these cases {old_score:.4f}. "
++                                 "These observations were unavailable during earlier design.")
++                    def alt_gain(i):
++                        return max(c["scores"][i] for c in measured) - leader["scores"][i]
++                    if losses:
++                        contrast = max(losses, key=alt_gain)
++                        if alt_gain(contrast) > 1e-7:
++                            fresh_priority.append(contrast)
++                fresh_priority.extend(losses)
++                for i in list(dict.fromkeys(fresh_priority))[:2]:
+                     note += (
+                         "\nFresh failure\n" + example(examples, i, 1800)
+                         + f"\nCurrent leader scored {leader['scores'][i]:.5f}, returned "
+                         + clip(leader["outputs"][i], 700)
+                     )
++                    alt = max(measured, key=lambda c: c["scores"][i])
++                    if alt["scores"][i] > leader["scores"][i] + 1e-7:
++                        note += (f"\nDraft {alt['number']} scored {alt['scores'][i]:.5f}, "
++                                 "returned " + clip(alt["outputs"][i], 550))
+         if (len(common) == len(order) and not leader["errors"] and not leader["missing"]
+                 and mean(leader, common) >= 1 - 1e-10):
+             return leader["files"]
+@@ -1678,24 +1881,26 @@
+         if api.calls_left <= 0:
+             break
+         if current is files:
+-            task = """Design a better successor. Privately audit how model calls, prompt space,
+-practice trials and feedback are used. Identify the largest likely bottleneck and implement
+-a coherent improvement. Consider correlated attempts, lost exploration, noisy selection,
+-misleading feedback, oversized contexts and brittle parsing. Use the record as limited
+-evidence. One job cannot establish a universal strategy. Preserve useful mechanisms and
+-change what you have good reason to improve. Keep the implementation maintainable.
+-Consider both solver quality per model call and the value of independent validation.
+-Check whether optional experiments produce useful complementary behavior and whether
+-selection favors noisy improvements. Trace the actual allocation for small practice
+-pools and for pools larger than the trial budget. Check whether the information shown
+-to each fresh model session supports a concrete decision and whether later feedback
+-can expose errors missed by the initial panel. Distinguish identical observed outputs
+-from identical algorithms. Preserve blind evaluation until generation ends.
+-Carry forward general lessons by implementing them in source. Do not accumulate job
+-records or world-specific logic. The program must remain
+-capable of writing its own successor. Avoid needless code growth. Prefer exact edits for
+-localized changes. When editing format templates, avoid literal delimiter lines in edit
+-bodies by constructing delimiters from constants, or use a complete file block."""
++            task = """Design a better successor. Privately audit the full decision process from
++the first model prompt through final selection. Identify a high-impact bottleneck and
++implement a coherent general improvement. Consider the quality and independence of the
++algorithms generated, how evidence changes later design decisions, useful development
++coverage, experimental cost, selection noise, robustness and prompt length. Preserve
++effective mechanisms. A single job supplies limited evidence and cannot establish a
++universal strategy. Do not infer solver identities or paired differences from unrelated
++batch means. Avoid tuning constants to one observed practice pool.
++Trace actual budgets with and without optional policies, a substantive baseline,
++failed calls, and practice pools of several sizes including more cases than trials.
++Check that independent validation remains unseen until generation ends. Check whether
++feedback distinguishes competing explanations and whether each additional experiment
++has a plausible benefit. Distinguish identical observed outputs from identical algorithms.
++Favor improvements to expected unseen solver quality over additional bookkeeping.
++Carry forward general lessons in the implementation. Do not accumulate job records,
++world-specific logic or ever-growing prompt instructions. Preserve fully functioning
++recursive improvement. Keep code maintainable and within the file limits. Prefer exact
++edits for localized changes. When editing format templates, avoid literal delimiter
++lines in edit bodies by constructing delimiters from constants, or use a complete file
++block. Review the resulting source privately for integration errors before replying."""
+         else:
+             task = """Independently review the proposed successor below before deployment.
+ Trace improve() and rewrite() on normal and edge cases. Check that prompts are self-contained
