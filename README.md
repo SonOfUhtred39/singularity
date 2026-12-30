@@ -4,9 +4,8 @@
 
 **A controlled test of recursive self-improvement in LLM-written scaffolds.**
 
-* **Web summary (GitHub Pages):** https://sonofuhtred39.github.io/singularity/
-* **Paper:** [`paper/paper.pdf`](paper/paper.pdf) ([HTML](https://sonofuhtred39.github.io/singularity/paper.html), rebuilt from raw scores via [`paper/build_paper.py`](paper/build_paper.py))
 * **Plain-English summary:** [`paper/post.md`](paper/post.md)
+* **Full 10-page paper:** [`paper/paper.pdf`](paper/paper.pdf) (rebuilt from raw scores via [`paper/build_paper.py`](paper/build_paper.py))
 * **Locked protocol (with all dated changes):** [`sing/PROTOCOL.md`](sing/PROTOCOL.md)
 * **Full intervention log:** [`interventions.jsonl`](interventions.jsonl)
 * **Review & verification kit:** [`paper/review-kit/`](paper/review-kit/)
