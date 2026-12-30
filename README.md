@@ -11,6 +11,8 @@
 * **Full intervention log:** [`interventions.jsonl`](interventions.jsonl)
 * **Review & verification kit:** [`paper/review-kit/`](paper/review-kit/)
 
+![Better Coaches, Not Better Coach-Makers](docs/figure1.png)
+
 ## Headline results
 
 In SING-2 Part B, we ran **10 paired lines over 5 rewrites** for both **Claude Opus 5.6** and **GPT-6.3 Astra** (medium effort, no selection along the way), tested on **6 hidden worlds** written by unmeasured models (Gemini Neon and Grok 4.7). In each pair, a *self-rewriting* line lets each rewritten coach write its successor, while its *frozen-rewriter* twin keeps the original coach doing all the rewriting.

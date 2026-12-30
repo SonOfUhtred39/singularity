@@ -33,6 +33,8 @@ We ran 10 such pairs for each model. The claim rules were locked before the conf
 
 ## The results
 
+![Better Coaches, Not Better Coach-Makers](../docs/figure1.png)
+
 Average exam score, out of 100:
 
 | Coach | Claude, rewriting itself | Claude, original does the rewriting | GPT, rewriting itself | GPT, original does the rewriting |
